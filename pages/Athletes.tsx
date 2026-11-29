@@ -1,15 +1,14 @@
-
-import {AthletePhotoEditor,AthletePhoto} from '../components/AthletePhoto';
+import {AthletePhoto} from '../components/AthletePhoto';
 import React, { useState, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useApp } from '../contexts/AppContext';
 import { Athlete, ExperienceLevel } from '../types';
-import { getAppNow } from '../utils/time';
-import { Plus, Search, Trash2, Edit2, CheckCircle, X, AlertTriangle, Calendar, UserPlus, TrendingUp, Award, Info, ChevronDown } from 'lucide-react';
+import { Plus, Search, Trash2, Edit2, CheckCircle, AlertTriangle, TrendingUp, ChevronDown } from 'lucide-react';
 
 const Athletes: React.FC = () => {
-  const { athletes, addAthlete, updateAthlete, deleteAthlete, setSelectedAthleteId, selectedAthleteId, getAthleteMetrics } = useApp();
+  const { athletes, updateAthlete, deleteAthlete, setSelectedAthleteId, selectedAthleteId, getAthleteMetrics } = useApp();
   const location = useLocation();
+  const navigate = useNavigate();
 
   // Filter tab state ('all' or 'risk')
   const [filterTab, setFilterTab] = useState<'all' | 'risk'>('all');
@@ -28,17 +27,8 @@ const Athletes: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [isSearchFocused, setIsSearchFocused] = useState(false);
 
-  // Form State
-  const [isFormOpen, setIsFormOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [showLevelGuide, setShowLevelGuide] = useState(false);
-  
   // Delete Modal State
   const [deleteModal, setDeleteModal] = useState<{ isOpen: boolean; id: string | null; name: string }>({ isOpen: false, id: null, name: '' });
-
-  const [formData, setFormData] = useState<Partial<Athlete>>({
-    name: '', age: 0, birthDate: '', weight: 0, height: 0, experience: 'Iniciante', email: '', injuryHistory: '', gender: 'male', trackMenstrual: false
-  });
 
   // Filter Athletes (taking into account both searchTerm and risk-filter)
   const filteredAthletes = athletes.filter(a => {
@@ -52,46 +42,8 @@ const Athletes: React.FC = () => {
     return matchesSearch;
   }).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    
-    // Calculate age from birthDate if provided
-    let calculatedAge = formData.age;
-    if (formData.birthDate) {
-      const birth = new Date(formData.birthDate);
-      const today = getAppNow();
-      let age = today.getFullYear() - birth.getFullYear();
-      const m = today.getMonth() - birth.getMonth();
-      if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) {
-        age--;
-      }
-      calculatedAge = age;
-    }
-
-    const dataToSave = { ...formData, age: calculatedAge };
-
-    if (editingId) {
-      try { await updateAthlete(editingId, dataToSave); } catch { alert("Não foi possível sincronizar o perfil. Tente salvar novamente."); return; }
-    } else {
-      if (dataToSave.name) {
-        addAthlete({
-          ...dataToSave as Athlete,
-          id: crypto.randomUUID(),
-          metrics: { vdot: 30, test3kTime: '00:00' },
-          assessmentHistory: []
-        });
-      }
-    }
-    
-    setIsFormOpen(false);
-    setEditingId(null);
-    setFormData({ name: '', age: 0, birthDate: '', weight: 0, height: 0, experience: 'Iniciante', email: '', injuryHistory: '', gender: 'male', trackMenstrual: false });
-  };
-
   const handleEditClick = (athlete: Athlete) => {
-    setEditingId(athlete.id);
-    setFormData(athlete);
-    setIsFormOpen(true);
+    navigate(`/athletes/${athlete.id}/edit`);
   };
 
   const confirmDelete = (e: React.MouseEvent, id: string, name: string) => {
@@ -131,38 +83,6 @@ const Athletes: React.FC = () => {
         </div>
       )}
 
-      {showLevelGuide && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 dark:bg-emerald-950/80 backdrop-blur-md p-4" onClick={() => setShowLevelGuide(false)}>
-          <div className="bg-white dark:bg-slate-900 text-slate-900 dark:text-white rounded-[2rem] shadow-2xl p-8 max-w-lg w-full animate-fade-in-up border border-slate-200 dark:border-white/10" onClick={e => e.stopPropagation()}>
-            <div className="flex justify-between items-center mb-6">
-              <h3 className="text-xl font-black uppercase italic tracking-tighter text-slate-900 dark:text-white flex items-center gap-2">
-                <Info className="text-emerald-500" /> Guia de Níveis Técnicos
-              </h3>
-              <button onClick={() => setShowLevelGuide(false)} className="text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5 p-2 rounded-full transition"><X /></button>
-            </div>
-            <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-2 custom-scrollbar">
-              <div className="p-4 bg-amber-50 dark:bg-amber-950/30 rounded-2xl border-l-4 border-amber-500">
-                <p className="font-black text-xs uppercase text-amber-800 dark:text-amber-400 mb-1">Iniciante</p>
-                <p className="text-xs text-slate-600 dark:text-slate-300">Começou a correr recentemente ou corre de forma irregular. Foco em adaptação e constância.</p>
-              </div>
-              <div className="p-4 bg-emerald-50 dark:bg-emerald-950/30 rounded-2xl border-l-4 border-emerald-500">
-                <p className="font-black text-xs uppercase text-emerald-800 dark:text-emerald-400 mb-1">Intermediário</p>
-                <p className="text-xs text-slate-600 dark:text-slate-300">Corre há mais de 6 meses, já completou provas de 5k ou 10k. Busca melhorar tempos.</p>
-              </div>
-              <div className="p-4 bg-blue-50 dark:bg-blue-950/30 rounded-2xl border-l-4 border-blue-500">
-                <p className="font-black text-xs uppercase text-blue-800 dark:text-blue-400 mb-1">Avançado</p>
-                <p className="text-xs text-slate-600 dark:text-slate-300">Treina com volume consistente, foca em performance e provas de longa distância (21k/42k).</p>
-              </div>
-              <div className="p-4 bg-purple-50 dark:bg-purple-950/30 rounded-2xl border-l-4 border-purple-500">
-                <p className="font-black text-xs uppercase text-purple-800 dark:text-purple-400 mb-1">Elite</p>
-                <p className="text-xs text-slate-600 dark:text-slate-300">Alta performance, treinos diários ou bi-diários, busca pódios e índices oficiais.</p>
-              </div>
-            </div>
-            <button onClick={() => setShowLevelGuide(false)} className="w-full mt-6 bg-emerald-600 hover:bg-emerald-700 text-white py-4 rounded-2xl font-black text-xs uppercase italic tracking-widest shadow-xl shadow-emerald-500/20 transition-all">ENTENDI</button>
-          </div>
-        </div>
-      )}
-
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-6">
         <div>
           <h1 className="text-3xl font-black text-slate-900 dark:text-white uppercase italic tracking-tighter">Gestão de Atletas</h1>
@@ -170,11 +90,7 @@ const Athletes: React.FC = () => {
         </div>
         <div className="flex gap-3 w-full md:w-auto">
           <button 
-            onClick={() => {
-              setIsFormOpen(true);
-              setEditingId(null);
-              setFormData({ name: '', age: 0, birthDate: '', weight: 0, height: 0, experience: 'Iniciante', email: '', injuryHistory: '', gender: 'male', trackMenstrual: false });
-            }}
+            onClick={() => navigate('/athletes/new')}
             className="flex-1 md:flex-none bg-emerald-600 hover:bg-emerald-700 text-white px-8 py-4 rounded-2xl flex items-center justify-center gap-2 font-black text-xs uppercase italic tracking-widest shadow-xl shadow-emerald-500/20 transition-all hover:scale-105"
           >
             <Plus className="w-4 h-4" /> NOVO ATLETA
@@ -244,156 +160,6 @@ const Athletes: React.FC = () => {
           Em Risco ({athletes.filter(a => getAthleteMetrics ? (getAthleteMetrics(a.id).completionRate < 50) : false).length})
         </button>
       </div>
-
-      {isFormOpen && (
-        <div className="bg-white dark:bg-slate-900 p-8 rounded-[2rem] shadow-2xl border border-slate-200 dark:border-white/5 animate-fade-in-up">
-          <div className="flex justify-between items-center mb-8 border-b border-slate-200 dark:border-white/5 pb-4">
-            <h2 className="text-xl font-black uppercase italic tracking-tighter text-slate-900 dark:text-white">
-              {editingId ? 'Editar Cadastro' : 'Novo Atleta'}
-            </h2>
-            <button onClick={() => setIsFormOpen(false)} className="text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5 p-2 rounded-full transition">
-               <X className="w-6 h-6" />
-            </button>
-          </div>
-          
-          <form onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-3 gap-6 max-h-[70vh] overflow-y-auto pr-2 custom-scrollbar">
-            <div className="md:col-span-3"><AthletePhotoEditor name={formData.name || "Aluno"} value={formData.profilePhoto} onChange={profilePhoto=>setFormData({...formData,profilePhoto})}/></div>
-            <div className="md:col-span-2">
-              <label className="pro-label">Nome Completo</label>
-              <input 
-                className="pro-input w-full" 
-                placeholder="Ex: João das Neves" 
-                value={formData.name}
-                onChange={e => setFormData({...formData, name: e.target.value})}
-                required
-              />
-            </div>
-            <div>
-              <label className="pro-label">Email Profissional</label>
-              <input 
-                type="email"
-                className="pro-input w-full" 
-                placeholder="atleta@pro.com" 
-                value={formData.email}
-                onChange={e => setFormData({...formData, email: e.target.value})}
-              />
-            </div>
-            
-            <div>
-              <label className="pro-label flex items-center gap-1">
-                <Calendar className="w-3 h-3" /> Data Nascimento (Senha)
-              </label>
-              <input 
-                type="date"
-                className="pro-input w-full uppercase" 
-                value={formData.birthDate || ''}
-                onChange={e => setFormData({...formData, birthDate: e.target.value})}
-                required
-              />
-            </div>
-
-            <div className="relative">
-              <label className="pro-label flex items-center justify-between">
-                <span className="flex items-center gap-1"><Award className="w-3 h-3" /> Nível Técnico</span>
-                <button type="button" onClick={() => setShowLevelGuide(true)} className="text-emerald-600 dark:text-emerald-400 hover:underline transition flex items-center gap-1">
-                   <Info className="w-3 h-3" /> <span className="text-[8px] font-bold">IDENTIFICAR</span>
-                </button>
-              </label>
-              <div className="relative">
-                <select 
-                    className="pro-input w-full appearance-none pr-10" 
-                    value={formData.experience}
-                    onChange={e => setFormData({...formData, experience: e.target.value as ExperienceLevel})}
-                    required
-                >
-                    <option value="Iniciante" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">Iniciante</option>
-                    <option value="Intermediário" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">Intermediário</option>
-                    <option value="Avançado" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">Avançado</option>
-                    <option value="Elite" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">Elite</option>
-                </select>
-                <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
-              </div>
-            </div>
-
-            <div className="relative">
-              <label className="pro-label flex items-center gap-1">Gênero Biológico</label>
-              <div className="relative">
-                <select 
-                    className="pro-input w-full appearance-none pr-10" 
-                    value={formData.gender || 'male'}
-                    onChange={e => {
-                      const val = e.target.value as 'male' | 'female';
-                      setFormData({...formData, gender: val, trackMenstrual: val === 'female'});
-                    }}
-                    required
-                >
-                    <option value="male" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">Masculino</option>
-                    <option value="female" className="bg-white text-slate-900 dark:bg-slate-900 dark:text-white">Feminino</option>
-                </select>
-                <ChevronDown className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
-              </div>
-            </div>
-
-            {formData.gender === 'female' && (
-              <div className="flex items-center gap-3 bg-slate-100 dark:bg-white/5 p-4 rounded-2xl border border-slate-200 dark:border-white/5 md:col-span-1 self-end h-[58px]">
-                <input 
-                  type="checkbox"
-                  id="trackMenstrual"
-                  className="rounded border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-emerald-500 focus:ring-emerald-500 h-4 w-4"
-                  checked={formData.trackMenstrual || false}
-                  onChange={e => setFormData({...formData, trackMenstrual: e.target.checked})}
-                />
-                <label htmlFor="trackMenstrual" className="text-xs font-bold text-slate-900 dark:text-white cursor-pointer select-none">
-                  Acompanhar Ciclo Menstrual
-                </label>
-              </div>
-            )}
-
-            <div>
-              <label className="pro-label">Peso (kg)</label>
-              <input 
-                type="number"
-                step="0.1"
-                className="pro-input w-full" 
-                placeholder="00.0" 
-                value={formData.weight === 0 ? '' : formData.weight}
-                onFocus={e => e.target.select()}
-                onChange={e => setFormData({...formData, weight: Number(e.target.value)})}
-              />
-            </div>
-            <div>
-              <label className="pro-label">Altura (cm)</label>
-               <input 
-                type="number"
-                className="pro-input w-full" 
-                placeholder="000" 
-                value={formData.height === 0 ? '' : formData.height}
-                onFocus={e => e.target.select()}
-                onChange={e => setFormData({...formData, height: Number(e.target.value)})}
-              />
-            </div>
-            
-            <div className="md:col-span-3">
-              <label className="pro-label flex items-center gap-2">
-                <AlertTriangle className="w-3 h-3 text-amber-500" /> Histórico de Lesões / Observações Médicas
-              </label>
-              <textarea 
-                className="pro-input w-full h-24 py-3 resize-none" 
-                placeholder="Ex: Lesão no tendão de Aquiles em 2024. Sensibilidade no joelho esquerdo. Asma leve."
-                value={formData.injuryHistory || ''}
-                onChange={e => setFormData({...formData, injuryHistory: e.target.value})}
-              />
-            </div>
-
-            <div className="md:col-span-3 flex justify-end gap-4 mt-6">
-              <button type="button" onClick={() => setIsFormOpen(false)} className="px-6 py-3 text-slate-500 dark:text-slate-400 font-black text-xs uppercase tracking-widest italic hover:text-slate-900 dark:hover:text-white transition">CANCELAR</button>
-              <button type="submit" className="bg-emerald-600 hover:bg-emerald-700 text-white px-10 py-4 rounded-2xl font-black text-xs uppercase italic tracking-widest shadow-xl shadow-emerald-500/20 transition-all hover:scale-105">
-                {editingId ? '✓ ATUALIZAR DADOS' : '✓ SALVAR ATLETA'}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
 
       <div className="bg-white dark:bg-slate-900/50 rounded-[2rem] shadow-2xl border border-slate-200 dark:border-white/5 overflow-hidden">
         <div className="overflow-x-auto custom-scrollbar">

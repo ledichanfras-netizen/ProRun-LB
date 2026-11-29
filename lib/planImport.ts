@@ -1,6 +1,6 @@
-import {supabase} from './supabase';
+import { safeGetSession } from './supabase';
 export async function planImportRequest(action:string,athleteId:string,payload:Record<string,unknown>={},signal?:AbortSignal){
- const {data}=await supabase.auth.getSession();if(!data.session)throw new Error('Entre novamente para importar a planilha.');
+ const {data}=await safeGetSession();if(!data.session)throw new Error('Entre novamente para importar a planilha.');
  const response=await fetch('/api/ai/transcribe',{method:'POST',signal,headers:{'Content-Type':'application/json',Authorization:`Bearer ${data.session.access_token}`},body:JSON.stringify({...payload,action,athleteId})});
  const result=await response.json().catch(()=>({error:'O servidor não respondeu como esperado. Tente novamente.'}));if(!response.ok)throw new Error(result.error||'Não foi possível importar.');return result;
 }

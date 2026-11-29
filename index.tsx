@@ -1,8 +1,8 @@
-
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import './styles/globals.css';
+import { clearStaleAuthStorage, isInvalidRefreshTokenError } from './utils/authStorage';
 
 // Fix for Recharts support for defaultProps which will be removed in function components
 // This warning is internal to Recharts and can be safely suppressed in the entry point
@@ -18,6 +18,11 @@ const suppressionFilter = (...args: any[]) => {
 
 console.error = (...args: any[]) => {
   if (suppressionFilter(...args)) return;
+  if (args.some(arg => isInvalidRefreshTokenError(arg))) {
+    clearStaleAuthStorage();
+    originalConsoleWarn('[Auth] Sessão expirada ou inválida limpa localmente.');
+    return;
+  }
   originalConsoleError(...args);
 };
 

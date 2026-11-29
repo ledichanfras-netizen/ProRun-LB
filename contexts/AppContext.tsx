@@ -10,7 +10,7 @@ import { getActivityWeeks, activityDistance } from '../utils/trainingActivities'
 import { safeDeepClone } from '../utils/helpers';
 import { analyzeAthletePerformance } from '../services/performanceService';
 import { updateGamificationData, countCompletedWorkouts, calculateAthleteGamification } from '../services/gamificationService';
-import { supabase } from '../lib/supabase';
+import { clearInvalidAuthSession, clearStaleAuthStorage, isInvalidRefreshTokenError, safeGetSession, supabase } from '../lib/supabase';
 import { sanitizeInput } from '../utils/sanitization';
 import { getAppNow, getTodayDateString } from '../utils/time';
 import { DEFAULT_WORKOUTS } from '../data/defaultWorkouts';
@@ -164,22 +164,32 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const logout = useCallback(async () => {
     // Guard: Only proceed if actually logged in to prevent infinite reload loops
-    if (!localStorage.getItem('proRun_userRole') && !userRole) {
+    if (!localStorage.getItem('proRun_userRole') && !userRole && !accountRef.current) {
       return;
     }
     accountRef.current=null;setUserRole(null);setAccount(null);setAthletes([]);setAthletePlans({});
     setSelectedAthleteId(null);
-    try { await supabase.auth.signOut(); } catch {}
     try {
-      localStorage.clear();
-    } catch (e) {
-      console.warn("localStorage.clear failed:", e);
+      const { error } = await supabase.auth.signOut({ scope: 'global' });
+      if (error) {
+        await supabase.auth.signOut({ scope: 'local' });
+      }
+    } catch {
+      try {
+        await supabase.auth.signOut({ scope: 'local' });
+      } catch (e) {
+        console.warn("supabase.auth.signOut failed:", e);
+      }
     }
-    
     try {
-      supabase.auth.signOut();
+      clearStaleAuthStorage();
+      const preservedTheme = localStorage.getItem('proRun_theme');
+      localStorage.clear();
+      if (preservedTheme === 'light' || preservedTheme === 'dark') {
+        localStorage.setItem('proRun_theme', preservedTheme);
+      }
     } catch (e) {
-      console.warn("supabase.auth.signOut failed:", e);
+      console.warn("localStorage cleanup failed:", e);
     }
 
     // Clean redirection to the login view and reload the browser tab 
@@ -191,11 +201,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   }, [userRole]);
 
   const refreshAccount=async()=>{
-    const {data}=await supabase.auth.getSession();
-    if(!data.session){accountRef.current=null;setAccount(null);setUserRole(null);setAthletes([]);setAthletePlans({});setIsLoading(false);return;}
     try{
+      const {data}=await safeGetSession();
+      if(!data.session){accountRef.current=null;setAccount(null);setUserRole(null);setAthletes([]);setAthletePlans({});setSelectedAthleteId(null);return;}
       const {account:verified}=await accessRequest('profile');
-      const latest=(await supabase.auth.getSession()).data.session;
+      const latest=(await safeGetSession()).data.session;
       if(latest?.user.id!==verified.user_id)return;
       accountRef.current=verified;
       const owner=localStorage.getItem('proRun_cache_owner');
@@ -206,12 +216,22 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       localStorage.setItem('proRun_cache_owner',verified.user_id);
       setAccount(verified);setUserRole(verified.role);
       if(verified.role==='athlete')setSelectedAthleteId(verified.athlete_id);
-    }catch{setAccount(null);setUserRole(null);setAthletes([]);setAthletePlans({});}
-    finally{setIsLoading(false);}
+    }catch(error){
+      if(isInvalidRefreshTokenError(error)){
+        await clearInvalidAuthSession();
+      }
+      accountRef.current=null;setAccount(null);setUserRole(null);setAthletes([]);setAthletePlans({});setSelectedAthleteId(null);
+    }finally{setIsLoading(false);}
   };
   useEffect(()=>{
     void refreshAccount();
-    const {data}=supabase.auth.onAuthStateChange(()=>{setTimeout(()=>void refreshAccount(),0);});
+    const {data}=supabase.auth.onAuthStateChange((event)=>{
+      if(event==='SIGNED_OUT'){
+        accountRef.current=null;setAccount(null);setUserRole(null);setAthletes([]);setAthletePlans({});setSelectedAthleteId(null);setIsLoading(false);
+        return;
+      }
+      setTimeout(()=>void refreshAccount(),0);
+    });
     return()=>data.subscription.unsubscribe();
   },[]);
 
@@ -555,10 +575,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const login=async(username:string,password:string):Promise<{success:boolean;message?:string}>=>{
     try{
       const response=await accessRequest('login',{username,password});
+      if(!response?.session?.access_token||!response?.session?.refresh_token){
+        return {success:false,message:'Não foi possível iniciar a sessão.'};
+      }
       const {error}=await supabase.auth.setSession({access_token:response.session.access_token,refresh_token:response.session.refresh_token});
       if(error)throw error;
       await refreshAccount();return {success:true};
-    }catch(error:any){return {success:false,message:error.message||'Não foi possível entrar.'};}
+    }catch(error:any){
+      if(isInvalidRefreshTokenError(error)){
+        await clearInvalidAuthSession();
+        return {success:false,message:'Sua sessão expirou. Tente entrar novamente.'};
+      }
+      return {success:false,message:error.message||'Não foi possível entrar.'};
+    }
   };
   const organizationRow=(row:any)=>({...row,organization_id:row.data?.organizationId||account?.organization_id});
 

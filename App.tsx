@@ -20,6 +20,7 @@ const AccessManagement=lazy(()=>import('./pages/AccessManagement'));
 const RaceHistory = lazy(() => import('./pages/RaceHistory'));
 const AthleteProfile = lazy(() => import('./pages/AthleteProfile'));
 const Athletes = lazy(() => import('./pages/Athletes'));
+const AthleteEdit = lazy(() => import('./pages/AthleteEdit'));
 const Assessments = lazy(() => import('./pages/Assessments'));
 const Library = lazy(() => import('./pages/Library'));
 const Periodization = lazy(() => import('./pages/Periodization'));
@@ -316,6 +317,8 @@ function AppContent() {
               <Route path="/access" element={userRole==='coach'?<AccessManagement />:<Navigate to="/athlete-portal" replace />} />
               <Route path="/profile" element={<AthleteProfile />} />
               <Route path="/athletes" element={userRole==='coach'?<Athletes />:<Navigate to="/athlete-portal" replace />} />
+              <Route path="/athletes/new" element={userRole==='coach'?<AthleteEdit />:<Navigate to="/athlete-portal" replace />} />
+              <Route path="/athletes/:athleteId/edit" element={userRole==='coach'?<AthleteEdit />:<Navigate to="/athlete-portal" replace />} />
               <Route path="/assessments" element={<Assessments />} />
               <Route path="/library" element={userRole==='coach'?<Library />:<Navigate to="/athlete-portal" replace />} />
               <Route path="/periodization" element={userRole==='coach'?<Periodization />:<Navigate to="/athlete-portal" replace />} />

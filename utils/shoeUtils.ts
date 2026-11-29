@@ -92,6 +92,20 @@ export const formatShoeLabel = (shoe?: Pick<RunningShoe, 'brand' | 'name'> | nul
   return `${brand} ${name}`;
 };
 
+export const getWorkoutShoeId = (
+  workout?: { shoeId?: string; gpsRoute?: { shoeId?: string } | null; route?: { shoeId?: string } | null } | null
+): string | undefined => {
+  if (!workout) return undefined;
+  return workout.shoeId || workout.gpsRoute?.shoeId || workout.route?.shoeId || undefined;
+};
+
+export const getWorkoutShoeName = (
+  workout?: { shoeName?: string; gpsRoute?: { shoeName?: string } | null; route?: { shoeName?: string } | null } | null
+): string | undefined => {
+  if (!workout) return undefined;
+  return workout.shoeName || workout.gpsRoute?.shoeName || workout.route?.shoeName || undefined;
+};
+
 export const getSuggestedCategoryForWorkout = (workoutType?: string): ShoeCategory => {
   const normalized = (workoutType || '').trim().toLowerCase();
   if (normalized.includes('prova')) return 'race';
@@ -154,7 +168,7 @@ export const calculateShoeStats = (
   // 1. Current plan weeks + free runs
   const currentActivities = getTrainingActivities(plan);
   for (const act of currentActivities) {
-    if (!act.completed || act.type === 'Descanso' || act.shoeId !== shoe.id) continue;
+    if (!act.completed || act.type === 'Descanso' || getWorkoutShoeId(act) !== shoe.id) continue;
     const km = activityDistance(act);
     appKm += km;
     activities.push({
@@ -173,7 +187,7 @@ export const calculateShoeStats = (
     archivedPlans.forEach((archived, aIdx) => {
       (archived.weeks || []).forEach((week, wIdx) => {
         (week.workouts || []).forEach((workout, dIdx) => {
-          if (!workout.completed || workout.type === 'Descanso' || workout.shoeId !== shoe.id) return;
+          if (!workout.completed || workout.type === 'Descanso' || getWorkoutShoeId(workout) !== shoe.id) return;
           const km = activityDistance(workout);
           appKm += km;
           activities.push({

@@ -14,9 +14,10 @@ import { clearInvalidAuthSession, clearStaleAuthStorage, isInvalidRefreshTokenEr
 import { sanitizeInput } from '../utils/sanitization';
 import { getAppNow, getTodayDateString } from '../utils/time';
 import { DEFAULT_WORKOUTS } from '../data/defaultWorkouts';
-import { calculateShoeStats, formatShoeLabel, getNewShoeWearAlert } from '../utils/shoeUtils';
+import { calculateShoeStats, getNewShoeWearAlert, getWorkoutShoeId } from '../utils/shoeUtils';
 import { swapWorkoutsInPlan } from '../utils/planSchedule';
 import { acceptPrescriptionReview, isPrescriptionReviewAccepted } from '../utils/prescriptionReviewAcceptance';
+import { buildAuthoritativeFreeRunPlan, buildAuthoritativeWorkoutPlanUpdate } from '../utils/planWorkoutSave';
 
 interface AppContextType {
 // ... existing types ...
@@ -817,29 +818,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const saveFreeRun = async (athleteId: string, run: FreeRun) => {
+    const { data: sessionData } = await safeGetSession();
+    if (!sessionData.session) {
+      throw new Error('Sua sessão expirou. Entre novamente para salvar seu treino.');
+    }
+
     // Read the current cloud plan so a free run never replaces a newer prescription.
     const { data, error: readError } = await supabase.from('athlete_plans')
       .select('plan_data').eq('athlete_id', athleteId).maybeSingle();
     if (readError) throw readError;
-    const current = data?.plan_data || athletePlans[athleteId] || { weeks: [] };
-    const freeRuns = [...(current.freeRuns || [])];
-    const index = freeRuns.findIndex((item: FreeRun) => item.id === run.id);
-    if (index >= 0) freeRuns[index] = run;
-    else freeRuns.push(run);
-    const nextPlan = { ...current, freeRuns };
-    const { error } = await supabase.from('athlete_plans').upsert({
-      athlete_id: athleteId, plan_data: nextPlan
-    }, { onConflict: 'athlete_id' });
-    if (error) throw error;
-    setAthletePlans(prev => ({ ...prev, [athleteId]: nextPlan }));
+
+    const { planForDb, planForUi } = buildAuthoritativeFreeRunPlan({
+      dbPlan: data?.plan_data,
+      fallbackPlan: athletePlans[athleteId],
+      run,
+    });
+
+    const { data: savedRow, error } = await supabase.from('athlete_plans').upsert({
+      athlete_id: athleteId, plan_data: planForDb
+    }, { onConflict: 'athlete_id' }).select('athlete_id').single();
+    if (error || !savedRow) throw error || new Error('O servidor não confirmou o salvamento da corrida livre.');
+    setAthletePlans(prev => ({ ...prev, [athleteId]: planForUi }));
     const athlete = athletes.find(item => item.id === athleteId);
     if (athlete) {
-      const { updatedData } = calculateAthleteGamification({...athletePlans, [athleteId]: nextPlan}, athleteId, athlete.gamification, athlete.archivedPlans);
+      const { updatedData } = calculateAthleteGamification({...athletePlans, [athleteId]: planForUi}, athleteId, athlete.gamification, athlete.archivedPlans);
       const athletePatch: Partial<Athlete> = { gamification: updatedData };
       if (run.shoeId && athlete.shoes && athlete.shoes.length > 0) {
         const targetShoe = athlete.shoes.find(s => s.id === run.shoeId);
         if (targetShoe) {
-          const stats = calculateShoeStats(targetShoe, nextPlan, athlete.archivedPlans);
+          const stats = calculateShoeStats(targetShoe, planForUi, athlete.archivedPlans);
           const alertInfo = getNewShoeWearAlert(targetShoe, stats);
           if (alertInfo) {
             athletePatch.shoes = athlete.shoes.map(s => s.id === targetShoe.id ? { ...s, alertedLevel: alertInfo.level } : s);
@@ -915,127 +922,69 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     workoutDate?: string,
     shoeId?: string | null
   ) => {
-    const sFeedback = sanitizeInput(feedback);
-    const currentPlan = athletePlans[athleteId];
-    if (!currentPlan) throw new Error("Plano inexistente.");
-    
-    const updatedPlan = safeDeepClone(currentPlan);
-    const validWeekIndex = Math.max(0, Math.min(weekIndex, (updatedPlan.weeks?.length || 1) - 1));
-    const validWeek = updatedPlan.weeks?.[validWeekIndex];
-    if (!validWeek || !validWeek.workouts) throw new Error("Semana inexistente no plano.");
-    
-    const validDayIndex = Math.max(0, Math.min(dayIndex, validWeek.workouts.length - 1));
-    const workout = validWeek.workouts[validDayIndex];
-    if (!workout) throw new Error("Treino inexistente no plano.");
-    
-    const wasAlreadyCompleted = Boolean(workout.completed);
-    
-    workout.completed = completed;
-    workout.feedback = sFeedback || "";
-    workout.rpe = rpe !== undefined ? rpe : (workout.rpe || 0);
-    if (exercises&&userRole==='coach') workout.exercises = exercises;
-    if (actualDistance !== undefined) {
-      workout.actualDistance = actualDistance;
-    }
-    if (actualDuration !== undefined) {
-      workout.actualDuration = actualDuration;
-    }
-    if (avgHeartRate !== undefined) {
-      workout.avgHeartRate = avgHeartRate;
-    }
-    if (userRole==='coach' && workoutType !== undefined && workoutType.trim() !== "") {
-      workout.type = workoutType;
-      if (workout.structuredWorkout) {
-        workout.structuredWorkout.name = workoutType;
-      }
-    }
-    if (userRole==='coach' && customDescription !== undefined) {
-      workout.customDescription = customDescription;
-    }
-    if (userRole==='coach' && workoutDate !== undefined) {
-      workout.date = workoutDate;
-    }
-    
-    if (userRole==='coach' && structuredSteps !== undefined) {
-      if (!workout.structuredWorkout) {
-        workout.structuredWorkout = {
-          id: Math.random().toString(36).substring(2, 11),
-          name: workout.type || "Treino",
-          steps: []
-        };
-      }
-      workout.structuredWorkout.steps = structuredSteps;
-    }
-    
-    if (sleepScore !== undefined) workout.sleepScore = sleepScore;
-    if (stressScore !== undefined) workout.stressScore = stressScore;
-    if (sorenessScore !== undefined) workout.sorenessScore = sorenessScore;
-    if (moodScore !== undefined) workout.moodScore = moodScore;
-    if (menstrualPhase !== undefined) workout.menstrualPhase = menstrualPhase;
-    if (readinessScore !== undefined) workout.readinessScore = readinessScore;
-    if (gpsRoute !== undefined) workout.gpsRoute = gpsRoute;
-    if (shoeId !== undefined) {
-      if (shoeId) {
-        workout.shoeId = shoeId;
-        const matchedShoe = athletes.find(a => a.id === athleteId)?.shoes?.find(s => s.id === shoeId);
-        if (matchedShoe) {
-          workout.shoeName = formatShoeLabel(matchedShoe);
-        }
-      } else {
-        delete workout.shoeId;
-        delete workout.shoeName;
-      }
+    const { data: sessionData } = await safeGetSession();
+    if (!sessionData.session) {
+      throw new Error('Sua sessão expirou. Entre novamente para salvar seu treino.');
     }
 
-    // Recalculate planned totalVolume and actualVolume for all weeks in the plan
-    const weeksWithMetadata = updatedPlan.weeks.map((w: any, index: number) => {
-      const plannedTotal = (w.workouts || []).reduce(
-        (acc: number, curr: any) => acc + (Number(curr.distance) || 0),
-        0
-      );
-      const realTotal = (w.workouts || []).reduce(
-        (acc: number, curr: any) => {
-          if (curr.completed) {
-            const d = curr.actualDistance !== undefined && curr.actualDistance !== null && curr.actualDistance !== ''
-              ? Number(String(curr.actualDistance).replace(',', '.'))
-              : (Number(curr.distance) || 0);
-            return acc + (isNaN(d) ? 0 : d);
-          }
-          return acc;
-        },
-        0
-      );
-      const weekObj = {
-        ...w,
-        totalVolume: Math.round(plannedTotal * 10) / 10,
-        actualVolume: Math.round(realTotal * 10) / 10
-      };
-      if (index === 0) {
-        return {
-          ...weekObj,
-          planStartDate: currentPlan.startDate,
-          planTrainingDays: currentPlan.trainingDays
-        };
-      }
-      return weekObj;
+    const sFeedback = sanitizeInput(feedback);
+    const { data: cloudRow, error: readError } = await supabase
+      .from('athlete_plans')
+      .select('plan_data')
+      .eq('athlete_id', athleteId)
+      .maybeSingle();
+    if (readError) throw readError;
+
+    const athlete = athletes.find(a => a.id === athleteId);
+    const isCoach = userRole === 'coach';
+
+    const { planForDb, planForUi, updatedWorkout } = buildAuthoritativeWorkoutPlanUpdate({
+      dbPlan: cloudRow?.plan_data,
+      fallbackPlan: athletePlans[athleteId],
+      weekIndex,
+      dayIndex,
+      isCoach,
+      shoes: athlete?.shoes,
+      patch: {
+        completed,
+        feedback: sFeedback || '',
+        rpe,
+        exercises,
+        actualDistance,
+        sleepScore,
+        stressScore,
+        sorenessScore,
+        moodScore,
+        menstrualPhase,
+        readinessScore,
+        gpsRoute,
+        structuredSteps,
+        actualDuration,
+        avgHeartRate,
+        workoutType,
+        customDescription,
+        workoutDate,
+        shoeId,
+      },
     });
 
-    const planWithMetadata = {
-      ...updatedPlan,
-      weeks: weeksWithMetadata
-    };
-    
-    const { error: workoutSaveError } = await supabase.from('athlete_plans').upsert({
-      athlete_id: athleteId, plan_data: planWithMetadata
-    }, { onConflict: 'athlete_id' });
-    if (workoutSaveError) throw workoutSaveError;
+    const { data: savedRow, error: workoutSaveError } = await supabase.from('athlete_plans').upsert({
+      athlete_id: athleteId, plan_data: planForDb
+    }, { onConflict: 'athlete_id' }).select('athlete_id').single();
+    if (workoutSaveError || !savedRow) {
+      throw workoutSaveError || new Error('O servidor não confirmou o salvamento do treino.');
+    }
+
+    setAthletePlans(prev => ({
+      ...prev,
+      [athleteId]: planForUi
+    }));
 
     // Gamification Integration (handles new completion, edits, or unmarking without inflating counts)
-    const athlete = athletes.find(a => a.id === athleteId);
     if (athlete) {
       const simulatedPlans = {
         ...athletePlans,
-        [athleteId]: planWithMetadata
+        [athleteId]: planForUi
       };
 
       const { updatedData, newAchievements } = calculateAthleteGamification(
@@ -1047,11 +996,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       
       const updateData: Partial<Athlete> = { gamification: updatedData };
 
-      const effectiveShoeId = shoeId !== undefined ? shoeId : workout.shoeId;
+      const effectiveShoeId = shoeId !== undefined ? (shoeId || undefined) : getWorkoutShoeId(updatedWorkout);
       if (completed && effectiveShoeId && athlete.shoes && athlete.shoes.length > 0) {
         const targetShoe = athlete.shoes.find(s => s.id === effectiveShoeId);
         if (targetShoe) {
-          const stats = calculateShoeStats(targetShoe, planWithMetadata, athlete.archivedPlans);
+          const stats = calculateShoeStats(targetShoe, planForUi, athlete.archivedPlans);
           const alertInfo = getNewShoeWearAlert(targetShoe, stats);
           if (alertInfo) {
             updateData.shoes = athlete.shoes.map(s => s.id === targetShoe.id ? { ...s, alertedLevel: alertInfo.level } : s);
@@ -1121,12 +1070,6 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         });
       }
     }
-
-    setAthletePlans(prev => ({
-      ...prev,
-      [athleteId]: planWithMetadata
-    }));
-
   };
 
   const getAthleteMetrics = useCallback((athleteId: string) => {

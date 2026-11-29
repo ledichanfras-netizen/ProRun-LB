@@ -1,5 +1,6 @@
 import {formatDistance} from '../utils/formatDistance';
-import { formatShoeLabel } from '../utils/shoeUtils';
+import { formatShoeLabel, getWorkoutShoeId, getWorkoutShoeName } from '../utils/shoeUtils';
+import { hasRecordedGpsRoute } from '../utils/gpsUtils';
 import PeriodizationSetup,{type PrescriptionMode} from '../components/PeriodizationSetup';
 import {CyclePlanningPanel} from '../components/CyclePlanningPanel';
 import {emptyCyclePlanning,createManualCycle,validateCyclePlanning,type CyclePlanning} from '../utils/cyclePlanning';
@@ -1830,8 +1831,11 @@ const Periodization: React.FC = () => {
                                     {(workout.rpe || 0) > 0 && (
                                       <span className="text-[9px] font-black px-2 py-0.5 bg-amber-500/20 text-amber-400 rounded-md uppercase italic border border-amber-500/20">Percepção: {workout.rpe}/10</span>
                                     )}
-                                    {(workout.gpsRoute || workout.route) && (() => {
-                                      const r = workout.gpsRoute || workout.route;
+                                    {(() => {
+                                      const r = hasRecordedGpsRoute(workout.gpsRoute)
+                                        ? workout.gpsRoute
+                                        : (hasRecordedGpsRoute(workout.route) ? workout.route : undefined);
+                                      if (!r) return null;
                                       const formattedDateStr = fullPlan?.startDate
                                         ? formatWorkoutDateShort(workout.date ? parseDateString(workout.date) : getWorkoutDate(fullPlan.startDate, weekIndex, dayIndex))
                                         : undefined;
@@ -1853,8 +1857,8 @@ const Periodization: React.FC = () => {
                                                 workoutDescription: workout.customDescription,
                                                 structuredWorkout: workout.structuredWorkout,
                                                 workoutDate: formattedDateStr,
-                                                shoeId: workout.shoeId || r?.shoeId,
-                                                shoeName: workout.shoeName || r?.shoeName
+                                                shoeId: getWorkoutShoeId(workout),
+                                                shoeName: getWorkoutShoeName(workout)
                                               });
                                             }}
                                             className="text-[9px] font-black px-2.5 py-0.5 bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 rounded-md uppercase italic border border-emerald-500/30 flex items-center gap-1 transition-all cursor-pointer"
@@ -1883,11 +1887,14 @@ const Periodization: React.FC = () => {
                                         </>
                                       );
                                     })()}
-                                    {(workout.shoeId || workout.shoeName) && (() => {
-                                      const matched = workout.shoeId
-                                        ? (activeAthlete?.shoes || []).find(s => s.id === workout.shoeId)
+                                    {(() => {
+                                      const resolvedShoeId = getWorkoutShoeId(workout);
+                                      const resolvedShoeName = getWorkoutShoeName(workout);
+                                      if (!resolvedShoeId && !resolvedShoeName) return null;
+                                      const matched = resolvedShoeId
+                                        ? (activeAthlete?.shoes || []).find(s => s.id === resolvedShoeId)
                                         : undefined;
-                                      const shoeLabel = matched ? formatShoeLabel(matched) : workout.shoeName;
+                                      const shoeLabel = matched ? formatShoeLabel(matched) : resolvedShoeName;
                                       return shoeLabel ? (
                                         <span className="text-[9px] font-black px-2 py-0.5 bg-white/10 text-slate-200 rounded-md uppercase italic border border-white/15 flex items-center gap-1" title="Tênis utilizado neste treino">
                                           <Footprints className="w-2.5 h-2.5 text-emerald-400" />

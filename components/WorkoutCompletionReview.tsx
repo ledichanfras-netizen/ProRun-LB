@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import { RouteData, formatDuration, formatPace } from '../utils/gpsUtils';
 import type { Athlete, AthletePlan, RunningShoe, StructuredWorkout } from '../types';
 import { formatShoeLabel, isRunningShoeWorkout, suggestShoeForWorkout } from '../utils/shoeUtils';
+import { formatWorkoutSaveErrorMessage } from '../utils/planWorkoutSave';
 import { resolveIntervalMetricsForWorkout } from '../utils/intervalMetrics';
 import { IntervalMetricsTriggerCard } from './IntervalMetricsModal';
 import { IntervalSplitsTable } from './IntervalSplitsTable';
@@ -60,7 +61,10 @@ export function WorkoutCompletionReview({ route, onConfirm, onBack, shoes, plan,
         shoeName: chosenShoe ? formatShoeLabel(chosenShoe) : undefined,
         completion: { rpe: Number(rpe), observations: observations.trim() },
       });
-    } catch { setError('Não foi possível salvar. Seus dados foram mantidos. Verifique a conexão e tente novamente.'); }
+    } catch (err) {
+      console.warn('[WorkoutCompletionReview] Erro ao salvar treino:', err);
+      setError(formatWorkoutSaveErrorMessage(err));
+    }
     finally { lock.current = false; setSaving(false); }
   };
   return createPortal(<div role="dialog" aria-modal="true" aria-labelledby="completion-title" className="fixed inset-0 z-[20000] overflow-y-auto bg-slate-950 p-4 sm:p-6">

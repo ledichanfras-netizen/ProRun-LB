@@ -16,6 +16,7 @@ import { getAppNow, getTodayDateString, parseDateString } from '../utils/time';
 import { clearActiveWorkoutBackup, clearUnsavedRouteBackup, getActiveWorkoutBackup, getUnsavedRouteBackup } from '../utils/gpsUtils';
 import { ShoeSelectorField } from './ShoeSelectorField';
 import { formatShoeLabel, suggestShoeForWorkout } from '../utils/shoeUtils';
+import { formatWorkoutSaveErrorMessage } from '../utils/planWorkoutSave';
 
 export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; compact?: boolean }) => {
   const { athletePlans, saveFreeRun, theme } = useApp();
@@ -97,8 +98,9 @@ export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; c
       if (!editingRun && (recoverable || route)) {clearActiveWorkoutBackup(); clearUnsavedRouteBackup();}
       setMode(null); setSuccess(true); setRoute(null); setEditingRun(null); setSelectedShoeId(''); setSelectedId(run.id);
       if (post) setShareData(freeRunShareData(run,athlete));
-    } catch {
-      setError('Não foi possível salvar. Seus dados continuam aqui; verifique a conexão e tente novamente.');
+    } catch (err) {
+      console.warn('[FreeRunPanel] Erro ao salvar corrida livre:', err);
+      setError(formatWorkoutSaveErrorMessage(err));
     } finally { saveLock.current = false; setSaving(false); }
   };
 

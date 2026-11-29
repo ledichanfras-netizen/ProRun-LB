@@ -56,6 +56,20 @@ export interface RouteData {
   }[];
 }
 
+export function hasRecordedGpsRoute(route: any): route is RouteData {
+  if (!route || typeof route !== 'object') return false;
+  if (Array.isArray(route.points) && route.points.length > 0) return true;
+  if (typeof route.polyline === 'string' && route.polyline.trim().length > 0) return true;
+  if (typeof route.encodedPolyline === 'string' && route.encodedPolyline.trim().length > 0) return true;
+  if (Array.isArray(route.kmSplits) && route.kmSplits.length > 0) return true;
+  if (Array.isArray(route.completedSteps) && route.completedSteps.length > 0) return true;
+  if (Array.isArray(route.telemetrySamples) && route.telemetrySamples.length > 0) return true;
+  if (route.source === 'live_gps' || route.source === 'gpx_file') return true;
+  if (typeof route.totalDistanceKm === 'number' && Number.isFinite(route.totalDistanceKm) && route.totalDistanceKm > 0) return true;
+  if (typeof route.totalDurationSeconds === 'number' && Number.isFinite(route.totalDurationSeconds) && route.totalDurationSeconds > 0) return true;
+  return false;
+}
+
 /**
  * Calculates distance between two GPS coordinates using Haversine formula
  * Returns distance in kilometers

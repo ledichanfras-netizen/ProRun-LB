@@ -66,13 +66,15 @@ import { FreeRunPanel } from '../components/FreeRunPanel';
 import { GpsWorkoutTracker } from '../components/GpsWorkoutTracker';
 import { ShoesManagerPanel } from '../components/ShoesManagerPanel';
 import { ShoeSelectorField } from '../components/ShoeSelectorField';
-import { calculateShoeStats, formatShoeLabel, isRunningShoeWorkout, suggestShoeForWorkout } from '../utils/shoeUtils';
+import { calculateShoeStats, formatShoeLabel, getWorkoutShoeId, getWorkoutShoeName, isRunningShoeWorkout, suggestShoeForWorkout } from '../utils/shoeUtils';
+import { formatWorkoutSaveErrorMessage } from '../utils/planWorkoutSave';
 import { WorkoutMap } from '../components/WorkoutMap';
 import { WorkoutTelemetryCharts } from '../components/WorkoutTelemetryCharts';
 import {
   decodePolyline,
   formatPace,
   encodePolyline,
+  hasRecordedGpsRoute,
   ActiveWorkoutBackup,
   getActiveWorkoutBackup,
   clearActiveWorkoutBackup,
@@ -188,7 +190,7 @@ const parseDurationStringToSeconds = (durationStr: string): number => {
   return 0;
 };
 
-const shareScheduledRoute=(route?:TrainingWeek['workouts'][number]['gpsRoute']):RouteData|undefined=>route?{...route,polyline:route.polyline||'',points:route.points||[]} as RouteData:undefined;
+const shareScheduledRoute=(route?:TrainingWeek['workouts'][number]['gpsRoute']):RouteData|undefined=>hasRecordedGpsRoute(route)?{...route,polyline:route.polyline||'',points:route.points||[]} as RouteData:undefined;
 
 const AthletePortal: React.FC = () => {
   const { athletes, selectedAthleteId, athletePlans, rescheduleWorkout, updateWorkoutStatus, addNotification, updateAthleteReadiness, updateAthlete, addUserGoal, theme, userRole, isLoading, planLoadError, refreshData } = useApp();
@@ -262,6 +264,7 @@ const AthletePortal: React.FC = () => {
   const [editWorkoutType, setEditWorkoutType] = useState<string>('');
   const [editCustomDescription, setEditCustomDescription] = useState<string>('');
   const [selectedShoeId, setSelectedShoeId] = useState<string>('');
+  const [workoutSaveError, setWorkoutSaveError] = useState<string>('');
 
   // Reagendamento / Alteração de Data pelo Atleta
   const [athleteRescheduling, setAthleteRescheduling] = useState<{
@@ -780,6 +783,7 @@ const AthletePortal: React.FC = () => {
 
     setIsSaving(true);
     setSaveSuccess(false);
+    setWorkoutSaveError('');
 
     try {
       const effectiveType = editWorkoutType || currentSelected.data.type || 'Corrida';
@@ -801,7 +805,8 @@ const AthletePortal: React.FC = () => {
       
       const durSeconds = parseDurationStringToSeconds(dur) || (isStrength ? 2700 : 1800);
       const avgPaceCalculated = isStrength ? '--' : calculatePace(String(dist), dur);
-      const rawRoute = isStrength ? undefined : (customRoute || currentGpsRoute || currentSelected.data.gpsRoute || currentSelected.data.route);
+      const candidateRoute = isStrength ? undefined : (customRoute || currentGpsRoute || currentSelected.data.gpsRoute || currentSelected.data.route);
+      const rawRoute = hasRecordedGpsRoute(candidateRoute) ? candidateRoute : undefined;
       
       const normalizedRoutePoints = rawRoute ? normalizeGpsPoints(rawRoute) : [];
 
@@ -809,7 +814,7 @@ const AthletePortal: React.FC = () => {
       const routeToSave = rawRoute ? {
         ...rawRoute,
         points: normalizedRoutePoints,
-        polyline: rawRoute.polyline || (normalizedRoutePoints.length > 0 ? encodePolyline(normalizedRoutePoints) : (rawRoute.encodedPolyline || '')),
+        polyline: rawRoute.polyline || (normalizedRoutePoints.length > 0 ? encodePolyline(normalizedRoutePoints) : ((rawRoute as any).encodedPolyline || '')),
         totalDistanceKm: dist,
         totalDurationSeconds: durSeconds,
         avgHeartRate: heartRate || rawRoute.avgHeartRate
@@ -902,7 +907,7 @@ const AthletePortal: React.FC = () => {
     } catch (err: any) {
       console.error("Erro ao salvar e compartilhar treino:", err?.message || err);
       if (customRoute?.completion) throw err;
-      alert("Erro ao sincronizar. Verifique sua conexão.");
+      setWorkoutSaveError(formatWorkoutSaveErrorMessage(err));
     } finally {
       setIsSaving(false);
     }
@@ -913,6 +918,7 @@ const AthletePortal: React.FC = () => {
 
     setIsSaving(true);
     setSaveSuccess(false);
+    setWorkoutSaveError('');
     
     try {
       const wasCompletedBefore = Boolean(selectedWorkout.data.completed);
@@ -959,7 +965,7 @@ const AthletePortal: React.FC = () => {
           totalDistanceKm: parsedDistance !== undefined ? parsedDistance : currentGpsRoute.totalDistanceKm,
           totalDurationSeconds: actualDurationValue !== '' ? parseDurationStringToSeconds(actualDurationValue) : (currentGpsRoute.totalDurationSeconds || currentGpsRoute.durationSeconds || 0),
           avgHeartRate: parsedHeartRate || currentGpsRoute.avgHeartRate
-        } : selectedWorkout.data.gpsRoute),
+        } : (hasRecordedGpsRoute(selectedWorkout.data.gpsRoute) ? selectedWorkout.data.gpsRoute : undefined)),
         localSteps,
         durStr,
         parsedHeartRate,
@@ -1066,7 +1072,7 @@ const AthletePortal: React.FC = () => {
 
     } catch (err: any) {
       console.error("Erro ao salvar:", err?.message || "Erro desconhecido");
-      alert("Erro ao sincronizar. Verifique sua conexão.");
+      setWorkoutSaveError(formatWorkoutSaveErrorMessage(err));
       setIsSaving(false);
     }
   };
@@ -1147,9 +1153,11 @@ const AthletePortal: React.FC = () => {
     setSorenessValue(workout.sorenessScore || activeAthlete?.lastReadiness?.sorenessScore || 2);
     setMoodValue(workout.moodScore || activeAthlete?.lastReadiness?.moodScore || 4);
     setMenstrualPhaseValue(workout.menstrualPhase || (activeAthlete?.lastReadiness?.menstrualPhase as any) || 'none');
-    setCurrentGpsRoute(workout.gpsRoute || null);
-    if (workout.shoeId) {
-      setSelectedShoeId(workout.shoeId);
+    setWorkoutSaveError('');
+    setCurrentGpsRoute(hasRecordedGpsRoute(workout.gpsRoute) ? workout.gpsRoute : null);
+    const savedShoeId = getWorkoutShoeId(workout);
+    if (savedShoeId) {
+      setSelectedShoeId(savedShoeId);
     } else if (!workout.completed && isRunningShoeWorkout(workout.type)) {
       setSelectedShoeId(suggestShoeForWorkout(activeAthlete?.shoes, workout.type).shoe?.id || '');
     } else {
@@ -2292,7 +2300,7 @@ const AthletePortal: React.FC = () => {
                   <CheckCircle className="w-3 h-3" /> Concluído
                 </div>
               )}
-              {todayWorkout?.workout.gpsRoute && (
+              {hasRecordedGpsRoute(todayWorkout?.workout.gpsRoute) && (
                 <div className={`flex items-center gap-1 px-2 py-0.5 rounded-md font-black text-[8px] uppercase italic border ${
                   isLight 
                     ? 'text-emerald-800 bg-emerald-50 border-emerald-300/40' 
@@ -2301,11 +2309,14 @@ const AthletePortal: React.FC = () => {
                   <Navigation className="w-2.5 h-2.5" /> Rota GPS Gravada ({formatDistance(todayWorkout.workout.gpsRoute.totalDistanceKm)} km)
                 </div>
               )}
-              {todayWorkout?.workout.completed && (todayWorkout.workout.shoeId || todayWorkout.workout.shoeName) && (() => {
-                const matched = todayWorkout.workout.shoeId
-                  ? (activeAthlete?.shoes || []).find(s => s.id === todayWorkout.workout.shoeId)
+              {todayWorkout?.workout.completed && (() => {
+                const resolvedShoeId = getWorkoutShoeId(todayWorkout.workout);
+                const resolvedShoeName = getWorkoutShoeName(todayWorkout.workout);
+                if (!resolvedShoeId && !resolvedShoeName) return null;
+                const matched = resolvedShoeId
+                  ? (activeAthlete?.shoes || []).find(s => s.id === resolvedShoeId)
                   : undefined;
-                const shoeLabel = matched ? formatShoeLabel(matched) : todayWorkout.workout.shoeName;
+                const shoeLabel = matched ? formatShoeLabel(matched) : resolvedShoeName;
                 return shoeLabel ? (
                   <div className={`flex items-center gap-1 px-2 py-0.5 rounded-md font-black text-[8px] uppercase italic border ${
                     isLight
@@ -2529,7 +2540,7 @@ const AthletePortal: React.FC = () => {
                 {yesterdayWorkout.workout.customDescription || (yesterdayWorkout.isDescanso ? 'Descanso programado' : 'Treino realizado')}
               </p>
             </div>
-            {yesterdayWorkout.workout.gpsRoute && (
+            {hasRecordedGpsRoute(yesterdayWorkout.workout.gpsRoute) && (
               <div className={`shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-xl text-[9px] font-black uppercase italic border ${
                 isLight ? 'bg-emerald-50 text-emerald-800 border-emerald-300' : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30'
               }`}>
@@ -4232,7 +4243,7 @@ const AthletePortal: React.FC = () => {
               </div>
 
               {/* Se for Descanso SEM atividade realizada nem GPS */}
-              {(editWorkoutType === 'Descanso' && !selectedWorkout.data.completed && !selectedWorkout.data.gpsRoute && (!actualDistanceValue || Number(actualDistanceValue) === 0)) ? (
+              {(editWorkoutType === 'Descanso' && !selectedWorkout.data.completed && !hasRecordedGpsRoute(selectedWorkout.data.gpsRoute) && (!actualDistanceValue || Number(actualDistanceValue) === 0)) ? (
                 <div className={`p-8 rounded-[2rem] border text-center space-y-4 ${
                   isLight ? 'bg-blue-50 border-blue-200 text-slate-900' : 'bg-blue-500/10 border-blue-500/20 text-white'
                 }`}>
@@ -4802,7 +4813,7 @@ const AthletePortal: React.FC = () => {
 
                       {/* Real-time Pace & Biometrics calculation badges */}
                       {(() => {
-                        const activeRoute = currentGpsRoute || selectedWorkout.data.gpsRoute;
+                        const activeRoute = currentGpsRoute || (hasRecordedGpsRoute(selectedWorkout.data.gpsRoute) ? selectedWorkout.data.gpsRoute : undefined);
                         const routeCadence = activeRoute?.avgCadence;
                         const routeCalories = activeRoute?.calories;
 
@@ -4953,6 +4964,11 @@ const AthletePortal: React.FC = () => {
                   )}
                 </>
               )}
+              {workoutSaveError && (
+                <p role="alert" className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs font-semibold text-red-400">
+                  {workoutSaveError}
+                </p>
+              )}
             </div>
 
             {!selectedWorkout.data.completed ? (
@@ -5069,7 +5085,7 @@ const AthletePortal: React.FC = () => {
                 isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-900 border-white/5'
               }`}>
                 <div className="space-y-3">
-                  {(editWorkoutType !== 'Descanso' || selectedWorkout.data.completed || selectedWorkout.data.gpsRoute || (actualDistanceValue !== '' && Number(actualDistanceValue) > 0)) && (
+                  {(editWorkoutType !== 'Descanso' || selectedWorkout.data.completed || hasRecordedGpsRoute(selectedWorkout.data.gpsRoute) || (actualDistanceValue !== '' && Number(actualDistanceValue) > 0)) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -5097,7 +5113,7 @@ const AthletePortal: React.FC = () => {
                           avgPace: pace,
                           elevationGainMeters: isStrength ? undefined : (currentGpsRoute?.elevationGainMeters || selectedWorkout.data.gpsRoute?.elevationGainMeters || selectedWorkout.data.route?.elevationGainMeters),
                           avgHeartRate: heartRate,
-                          route: isStrength ? undefined : (currentGpsRoute || selectedWorkout.data.gpsRoute || selectedWorkout.data.route),
+                          route: isStrength ? undefined : (currentGpsRoute || shareScheduledRoute(selectedWorkout.data.gpsRoute || selectedWorkout.data.route)),
                           workoutType: effectiveType,
                           workoutDescription: editCustomDescription || selectedWorkout.data.customDescription || selectedWorkout.data.description,
                           initialBackgroundType: 'transparent',
@@ -5124,7 +5140,7 @@ const AthletePortal: React.FC = () => {
                         ${isLight ? 'bg-slate-200 hover:bg-slate-300 text-slate-800' : 'bg-white/5 hover:bg-white/10 text-slate-300'}
                         disabled:opacity-50`}
                     >
-                      {(editWorkoutType === 'Descanso' && !selectedWorkout.data.completed && !selectedWorkout.data.gpsRoute) ? 'DESMARCAR DESCANSO' : 'DESMARCAR CONCLUÍDO'}
+                      {(editWorkoutType === 'Descanso' && !selectedWorkout.data.completed && !hasRecordedGpsRoute(selectedWorkout.data.gpsRoute)) ? 'DESMARCAR DESCANSO' : 'DESMARCAR CONCLUÍDO'}
                     </button>
                     <button 
                       onClick={() => handleToggleComplete(true)} 

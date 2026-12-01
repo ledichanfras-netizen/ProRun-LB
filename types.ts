@@ -246,6 +246,9 @@ export interface TrainingWeek {
       avgHeartRate?: number;
       completed?: boolean;
       feedback?: string; 
+      coachFeedback?: string;
+      coachReaction?: string;
+      coachFeedbackAt?: string;
       rpe?: number;
       shoeId?: string;
       shoeName?: string;
@@ -301,8 +304,11 @@ export interface TrainingWeek {
           calories: number;
           heartRate?: number;
         }[];
-        source: 'live_gps' | 'gpx_file' | 'manual_or_indoor';
+        source: 'live_gps' | 'gpx_file' | 'manual_or_indoor' | 'strava_sync';
         recordedAt: string;
+        stravaActivityId?: number;
+        stravaExportedId?: number;
+        stravaExportedAt?: string;
         completedSteps?: {
           stepId: string;
           name: string;
@@ -323,7 +329,50 @@ export interface TrainingWeek {
     }[];
 }
 
-export type FreeRun = TrainingWeek["workouts"][number] & { id: string; startTime?: string; createdAt?: string; updatedAt?: string };
+export type FreeRun = TrainingWeek["workouts"][number] & {
+  id: string;
+  startTime?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  stravaActivityId?: number;
+  stravaExportedId?: number;
+  stravaExportedAt?: string;
+};
+
+export interface StravaConnectionStatus {
+  configured: boolean;
+  connected: boolean;
+  callbackUrl: string;
+  callbackDomain: string;
+  stravaAthlete?: {
+    id: number;
+    name: string;
+    username?: string;
+    profile?: string;
+  };
+  scopes?: string[];
+  hasWriteScope?: boolean;
+  lastSyncAt?: string;
+}
+
+export interface StravaActivitySummary {
+  stravaActivityId: number;
+  name: string;
+  sportType: string;
+  workoutTypeSuggestion: WorkoutType;
+  date: string;
+  startTime?: string;
+  distanceKm: number;
+  durationSeconds: number;
+  avgPace: string;
+  avgHeartRate?: number;
+  maxHeartRate?: number;
+  avgCadence?: number;
+  elevationGainMeters?: number;
+  calories?: number;
+  polyline?: string;
+  isIndoor?: boolean;
+}
 
 export interface AthletePlan {
   prescriptionMode?: 'ai' | 'cycle';

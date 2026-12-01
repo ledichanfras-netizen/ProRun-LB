@@ -25,6 +25,7 @@ const Assessments = lazy(() => import('./pages/Assessments'));
 const Library = lazy(() => import('./pages/Library'));
 const Periodization = lazy(() => import('./pages/Periodization'));
 const AthletePortal = lazy(() => import('./pages/AthletePortal'));
+const ProgressTracking = lazy(() => import('./pages/ProgressTracking'));
 const Subscriptions = lazy(() => import('./pages/Subscriptions'));
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean; error: Error | null }> {
@@ -320,6 +321,7 @@ function AppContent() {
               <Route path="/athletes/new" element={userRole==='coach'?<AthleteEdit />:<Navigate to="/athlete-portal" replace />} />
               <Route path="/athletes/:athleteId/edit" element={userRole==='coach'?<AthleteEdit />:<Navigate to="/athlete-portal" replace />} />
               <Route path="/assessments" element={<Assessments />} />
+              <Route path="/progress" element={<ProgressTracking />} />
               <Route path="/library" element={userRole==='coach'?<Library />:<Navigate to="/athlete-portal" replace />} />
               <Route path="/periodization" element={userRole==='coach'?<Periodization />:<Navigate to="/athlete-portal" replace />} />
               <Route path="/athlete-portal" element={<AthletePortal />} />

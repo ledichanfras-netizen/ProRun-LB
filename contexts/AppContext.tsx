@@ -17,7 +17,7 @@ import { DEFAULT_WORKOUTS } from '../data/defaultWorkouts';
 import { calculateShoeStats, getNewShoeWearAlert, getWorkoutShoeId } from '../utils/shoeUtils';
 import { swapWorkoutsInPlan } from '../utils/planSchedule';
 import { acceptPrescriptionReview, isPrescriptionReviewAccepted } from '../utils/prescriptionReviewAcceptance';
-import { buildAuthoritativeFreeRunPlan, buildAuthoritativeWorkoutPlanUpdate } from '../utils/planWorkoutSave';
+import { buildAuthoritativeCoachFeedbackUpdate, buildAuthoritativeFreeRunPlan, buildAuthoritativeWorkoutPlanUpdate } from '../utils/planWorkoutSave';
 
 interface AppContextType {
 // ... existing types ...
@@ -83,6 +83,15 @@ interface AppContextType {
     workoutDate?: string,
     shoeId?: string | null
   ) => Promise<void>;
+  saveCoachWorkoutFeedback: (params: {
+    athleteId: string;
+    isFreeRun?: boolean;
+    freeRunId?: string;
+    weekIndex?: number;
+    dayIndex?: number;
+    coachFeedback: string;
+    coachReaction?: string;
+  }) => Promise<void>;
   
   getAthleteMetrics: (athleteId: string) => { 
     history: HistoryEntry[], 
@@ -1072,6 +1081,66 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
+  const saveCoachWorkoutFeedback: AppContextType['saveCoachWorkoutFeedback'] = async ({
+    athleteId,
+    isFreeRun,
+    freeRunId,
+    weekIndex,
+    dayIndex,
+    coachFeedback,
+    coachReaction,
+  }) => {
+    if (userRole !== 'coach') {
+      throw new Error('Apenas o treinador pode enviar comentários técnicos no treino.');
+    }
+    const { data: sessionData } = await safeGetSession();
+    if (!sessionData.session) {
+      throw new Error('Sua sessão expirou. Entre novamente para salvar o comentário.');
+    }
+
+    const cleanFeedback = sanitizeInput(coachFeedback) || '';
+    const cleanReaction = sanitizeInput(coachReaction || '') || '';
+
+    const { data: cloudRow, error: readError } = await supabase
+      .from('athlete_plans')
+      .select('plan_data')
+      .eq('athlete_id', athleteId)
+      .maybeSingle();
+    if (readError) throw readError;
+
+    const { planForDb, planForUi } = buildAuthoritativeCoachFeedbackUpdate({
+      dbPlan: cloudRow?.plan_data,
+      fallbackPlan: athletePlans[athleteId],
+      isFreeRun,
+      freeRunId,
+      weekIndex,
+      dayIndex,
+      coachFeedback: cleanFeedback,
+      coachReaction: cleanReaction,
+      coachFeedbackAt: getAppNow().toISOString(),
+    });
+
+    const { data: savedRow, error: saveError } = await supabase
+      .from('athlete_plans')
+      .upsert({ athlete_id: athleteId, plan_data: planForDb }, { onConflict: 'athlete_id' })
+      .select('athlete_id')
+      .single();
+
+    if (saveError || !savedRow) {
+      throw saveError || new Error('O servidor não confirmou o envio do comentário.');
+    }
+
+    setAthletePlans(prev => ({ ...prev, [athleteId]: planForUi }));
+    addNotification({
+      title: 'Feedback enviado ao aluno',
+      message: cleanFeedback ? cleanFeedback.slice(0, 90) : `Reação ${cleanReaction} registrada no treino.`,
+      type: 'success',
+      icon: cleanReaction || '💬',
+      category: 'workout',
+      link: '/athlete-portal',
+    } as any);
+  };
+
   const getAthleteMetrics = useCallback((athleteId: string) => {
     const plan = athletePlans[athleteId];
     const allWeeks = getActivityWeeks(plan, true, true);
@@ -1110,7 +1179,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addNewAssessment, updateAssessment, deleteAssessment,
       workouts, addWorkout, updateLibraryWorkout, deleteLibraryWorkout, seedDefaultWorkouts,
       selectedAthleteId, setSelectedAthleteId,
-      athletePlans, saveAthletePlan, saveFreeRun, clearAthletePlan, rescheduleWorkout, updateWorkoutStatus,
+      athletePlans, saveAthletePlan, saveFreeRun, clearAthletePlan, rescheduleWorkout, updateWorkoutStatus, saveCoachWorkoutFeedback,
       getAthleteMetrics, runAIAnalysis, isLoading, isCloudConnected, planLoadError, refreshData:fetchData,
       isFirebaseConfigured: true, 
       subscription, hasActiveSubscription, refreshSubscription,

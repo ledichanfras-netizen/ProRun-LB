@@ -47,6 +47,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
         { to: '/', icon: LayoutDashboard, label: 'Painel Geral' },
         { to: '/athletes', icon: Users, label: 'Meus Atletas' },
         { to: '/assessments', icon: Activity, label: 'Avaliações' },
+        { to: '/progress', icon: TrendingUp, label: 'Evolução Física' },
         { to: '/library', icon: LibraryBig, label: 'Biblioteca' },
         { to: '/periodization', icon: CalendarDays, label: 'Prescrição' },
         { to: '/athlete-portal', icon: UserCheck, label: 'Visualizar Treino' },
@@ -59,6 +60,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
         { to: '/profile', icon: UserCheck, label: 'Meu Perfil' },
         { to: '/athlete-portal', icon: UserCheck, label: 'Meu Treino' },
         { to: '/assessments', icon: Activity, label: 'Minhas Zonas' },
+        { to: '/progress', icon: TrendingUp, label: 'Meu Progresso' },
         { to: '/achievements', icon: Trophy, label: 'Minhas Conquistas' },
         { to: '/subscriptions', icon: CreditCard, label: 'Minha Mensalidade' },
       ];
@@ -196,7 +198,7 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
                     </span>
                     {activeAthlete ? (
                       <span className="text-[10px] text-slate-400 font-medium italic block truncate">
-                        {activeAthlete.experience} • VDOT {activeAthlete.metrics?.vdot || '--'}
+                        {activeAthlete.experience} • Índice {activeAthlete.metrics?.vdot || '--'}
                       </span>
                     ) : (
                       <span className="text-[10px] text-slate-500 font-medium italic block">

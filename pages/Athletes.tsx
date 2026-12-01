@@ -170,7 +170,7 @@ const Athletes: React.FC = () => {
                 <th className="p-6">Identificação</th>
                 <th className="p-6">Nível Técnico (Trocar)</th>
                 <th className="p-6">Biometria</th>
-                <th className="p-6">VDOT (Pro)</th>
+                <th className="p-6">Índice Aeróbico</th>
                 <th className="p-6 text-center">Ações</th>
               </tr>
             </thead>

@@ -153,7 +153,14 @@ export function buildAuthoritativeWorkoutPlanUpdate(params: {
   }
 
   if (patch.gpsRoute !== undefined) {
-    workout.gpsRoute = sanitizeJsonPayload(safeDeepClone(patch.gpsRoute));
+    const existingStrava = workout.gpsRoute && typeof workout.gpsRoute === 'object'
+      ? {
+          ...(workout.gpsRoute.stravaActivityId ? { stravaActivityId: workout.gpsRoute.stravaActivityId } : {}),
+          ...(workout.gpsRoute.stravaExportedId ? { stravaExportedId: workout.gpsRoute.stravaExportedId } : {}),
+          ...(workout.gpsRoute.stravaExportedAt ? { stravaExportedAt: workout.gpsRoute.stravaExportedAt } : {}),
+        }
+      : {};
+    workout.gpsRoute = sanitizeJsonPayload({ ...existingStrava, ...safeDeepClone(patch.gpsRoute) });
   }
 
   // Shoe attribution:
@@ -184,7 +191,7 @@ export function buildAuthoritativeWorkoutPlanUpdate(params: {
       const cleanedRoute = { ...workout.gpsRoute };
       delete cleanedRoute.shoeId;
       delete cleanedRoute.shoeName;
-      if (hasRecordedGpsRoute(cleanedRoute)) {
+      if (hasRecordedGpsRoute(cleanedRoute) || cleanedRoute.stravaExportedId || cleanedRoute.stravaActivityId) {
         workout.gpsRoute = sanitizeJsonPayload(cleanedRoute);
       } else {
         delete workout.gpsRoute;
@@ -271,6 +278,82 @@ export function buildAuthoritativeFreeRunPlan(params: {
   const planForUi = hydratePlanForUi(planForDb, fallbackPlan);
 
   return { planForDb, planForUi };
+}
+
+export function buildAuthoritativeCoachFeedbackUpdate(params: {
+  dbPlan?: any | null;
+  fallbackPlan?: AthletePlan | null;
+  isFreeRun?: boolean;
+  freeRunId?: string;
+  weekIndex?: number;
+  dayIndex?: number;
+  coachFeedback: string;
+  coachReaction?: string;
+  coachFeedbackAt: string;
+}): {
+  planForDb: any;
+  planForUi: AthletePlan;
+} {
+  const {
+    dbPlan,
+    fallbackPlan,
+    isFreeRun,
+    freeRunId,
+    weekIndex = 0,
+    dayIndex = 0,
+    coachFeedback,
+    coachReaction,
+    coachFeedbackAt,
+  } = params;
+
+  const sourcePlan = dbPlan || fallbackPlan;
+  if (!sourcePlan) {
+    throw new Error('Plano inexistente.');
+  }
+
+  const planForDb = safeDeepClone(sourcePlan);
+  const trimmedFeedback = coachFeedback.trim();
+  const trimmedReaction = (coachReaction || '').trim();
+
+  const applyCoachFields = (target: Record<string, any>) => {
+    if (!trimmedFeedback && !trimmedReaction) {
+      delete target.coachFeedback;
+      delete target.coachReaction;
+      delete target.coachFeedbackAt;
+      return;
+    }
+    if (trimmedFeedback) target.coachFeedback = trimmedFeedback;
+    else delete target.coachFeedback;
+
+    if (trimmedReaction) target.coachReaction = trimmedReaction;
+    else delete target.coachReaction;
+
+    target.coachFeedbackAt = coachFeedbackAt;
+  };
+
+  if (isFreeRun && freeRunId) {
+    if (!Array.isArray(planForDb.freeRuns)) {
+      throw new Error('Corrida livre não encontrada no plano.');
+    }
+    const idx = planForDb.freeRuns.findIndex((item: any) => item?.id === freeRunId);
+    if (idx < 0) {
+      throw new Error('Corrida livre não encontrada no plano.');
+    }
+    applyCoachFields(planForDb.freeRuns[idx]);
+  } else {
+    if (!Array.isArray(planForDb.weeks) || !planForDb.weeks[weekIndex]) {
+      throw new Error('Semana inexistente no plano.');
+    }
+    const workouts = planForDb.weeks[weekIndex].workouts;
+    if (!Array.isArray(workouts) || !workouts[dayIndex]) {
+      throw new Error('Treino inexistente no plano.');
+    }
+    applyCoachFields(workouts[dayIndex]);
+  }
+
+  const cleanPlanForDb = sanitizeJsonPayload(planForDb);
+  const planForUi = hydratePlanForUi(cleanPlanForDb, fallbackPlan);
+  return { planForDb: cleanPlanForDb, planForUi };
 }
 
 export function isExpiredAuthSessionError(err: unknown): boolean {

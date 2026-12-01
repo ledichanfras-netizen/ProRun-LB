@@ -7,6 +7,7 @@ import { RunRouteDetails } from '../components/RunRouteDetails';
 import { activityDistance, freeRunsInWeek, getActivityWeeks, getTrainingActivities, weekStart } from '../utils/trainingActivities';
 import {MenstrualReadinessFields,MenstrualReadinessSummary} from '../components/MenstrualReadiness';
 import {normalizeMenstrualReadiness,type MenstrualReadiness,type MenstrualPhase} from '../utils/menstrualReadiness';
+import { computeConsistencyGoals } from '../utils/athleteInsights';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
@@ -57,7 +58,10 @@ import {
   Info,
   Footprints,
   ShieldCheck,
-  RotateCcw
+  RotateCcw,
+  Watch,
+  ArrowUpFromLine,
+  ExternalLink
 } from 'lucide-react';
 import { WorkoutType, UserAchievement, Exercise } from '../types';
 import { PrintLayout } from '../components/PrintLayout';
@@ -88,12 +92,16 @@ import { formatStructuredWorkoutSummary, parseWorkoutTextToStructure } from '../
 import { resolveIntervalMetricsForWorkout } from '../utils/intervalMetrics';
 import { IntervalMetricsTriggerCard } from '../components/IntervalMetricsModal';
 import { WorkoutShareModal, WorkoutShareData } from '../components/WorkoutShareModal';
+import { StravaSyncModal } from '../components/StravaSyncModal';
+import { exportWorkoutToStrava } from '../services/stravaService';
+import { buildGpxDocument, buildTcxDocument, downloadWorkoutFile, parseDurationTextToSeconds } from '../utils/workoutExport';
 import { normalizeGpsPoints, requestCurrentAthletePosition } from '../utils/socialCardUtils';
 import { motion, AnimatePresence } from 'framer-motion';
 import { getProgressToNextLevel } from '../services/gamificationService';
 import { 
   BarChart, 
   Bar, 
+  Cell,
   XAxis, 
   YAxis, 
   CartesianGrid, 
@@ -193,7 +201,7 @@ const parseDurationStringToSeconds = (durationStr: string): number => {
 const shareScheduledRoute=(route?:TrainingWeek['workouts'][number]['gpsRoute']):RouteData|undefined=>hasRecordedGpsRoute(route)?{...route,polyline:route.polyline||'',points:route.points||[]} as RouteData:undefined;
 
 const AthletePortal: React.FC = () => {
-  const { athletes, selectedAthleteId, athletePlans, rescheduleWorkout, updateWorkoutStatus, addNotification, updateAthleteReadiness, updateAthlete, addUserGoal, theme, userRole, isLoading, planLoadError, refreshData } = useApp();
+  const { athletes, selectedAthleteId, athletePlans, saveFreeRun, rescheduleWorkout, updateWorkoutStatus, saveCoachWorkoutFeedback, addNotification, updateAthleteReadiness, updateAthlete, addUserGoal, theme, userRole, isLoading, planLoadError, refreshData } = useApp();
   const isLight = theme === 'light';
   const [calendarToday,setCalendarToday]=useState(getTodayDateString);
   useEffect(()=>{const update=()=>setCalendarToday(getTodayDateString());const timer=setInterval(update,60000);window.addEventListener('focus',update);document.addEventListener('visibilitychange',update);return()=>{clearInterval(timer);window.removeEventListener('focus',update);document.removeEventListener('visibilitychange',update);};},[]);
@@ -265,6 +273,14 @@ const AthletePortal: React.FC = () => {
   const [editCustomDescription, setEditCustomDescription] = useState<string>('');
   const [selectedShoeId, setSelectedShoeId] = useState<string>('');
   const [workoutSaveError, setWorkoutSaveError] = useState<string>('');
+  const [coachReplyText, setCoachReplyText] = useState<string>('');
+  const [coachReplyReaction, setCoachReplyReaction] = useState<string>('');
+  const [isSavingCoachReply, setIsSavingCoachReply] = useState<boolean>(false);
+  const [coachReplyError, setCoachReplyError] = useState<string>('');
+  const [showStravaModal, setShowStravaModal] = useState<boolean>(false);
+  const [isExportingWorkoutToStrava, setIsExportingWorkoutToStrava] = useState<boolean>(false);
+  const [workoutStravaError, setWorkoutStravaError] = useState<string>('');
+  const [workoutStravaSuccess, setWorkoutStravaSuccess] = useState<string>('');
 
   // Reagendamento / Alteração de Data pelo Atleta
   const [athleteRescheduling, setAthleteRescheduling] = useState<{
@@ -639,6 +655,7 @@ const AthletePortal: React.FC = () => {
     completed: (currentWeek?.workouts.filter((w: any) => w.completed && w.type !== 'Descanso').length || 0) + weeklyFreeRuns.length,
     total: (currentWeek?.workouts.filter((w: any) => w.type !== 'Descanso').length || 0) + weeklyFreeRuns.length
   };
+  const consistencyGoals = computeConsistencyGoals(activeAthlete, athletePlan, calendarToday);
 
   // Only a dated, published yesterday can produce a missing-record notice.
   useEffect(()=>{
@@ -1154,6 +1171,11 @@ const AthletePortal: React.FC = () => {
     setMoodValue(workout.moodScore || activeAthlete?.lastReadiness?.moodScore || 4);
     setMenstrualPhaseValue(workout.menstrualPhase || (activeAthlete?.lastReadiness?.menstrualPhase as any) || 'none');
     setWorkoutSaveError('');
+    setCoachReplyText(workout.coachFeedback || '');
+    setCoachReplyReaction(workout.coachReaction || '');
+    setCoachReplyError('');
+    setWorkoutStravaError('');
+    setWorkoutStravaSuccess('');
     setCurrentGpsRoute(hasRecordedGpsRoute(workout.gpsRoute) ? workout.gpsRoute : null);
     const savedShoeId = getWorkoutShoeId(workout);
     if (savedShoeId) {
@@ -1571,6 +1593,80 @@ const AthletePortal: React.FC = () => {
                   />
                 </div>
 
+                {/* ATALHO DE 1 TOQUE (CHECK-IN RÁPIDO) */}
+                <div className={`space-y-2 p-3.5 rounded-2xl border ${
+                  isLight ? 'bg-emerald-50/70 border-emerald-200/80' : 'bg-slate-950/70 border-emerald-500/20'
+                }`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`text-[10px] font-black uppercase tracking-widest ${isLight ? 'text-emerald-800' : 'text-emerald-300'}`}>
+                      ⚡ Preenchimento Rápido (1 toque)
+                    </span>
+                    <span className={`text-[10px] font-semibold ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                      Ajuste depois se quiser
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    {[
+                      {
+                        label: '⚡ 100% Disposto',
+                        sleepHours: 8,
+                        bedTime: '22:30',
+                        wakeTime: '06:30',
+                        sleep: 9,
+                        stress: 2,
+                        soreness: 1,
+                        mood: 9,
+                        hydration: 9
+                      },
+                      {
+                        label: '🙂 Dia Normal',
+                        sleepHours: 7,
+                        bedTime: '23:00',
+                        wakeTime: '06:00',
+                        sleep: 7,
+                        stress: 4,
+                        soreness: 3,
+                        mood: 7,
+                        hydration: 7
+                      },
+                      {
+                        label: '😴 Cansado / Pesado',
+                        sleepHours: 5.5,
+                        bedTime: '00:30',
+                        wakeTime: '06:00',
+                        sleep: 4,
+                        stress: 7,
+                        soreness: 7,
+                        mood: 4,
+                        hydration: 5
+                      }
+                    ].map((preset) => (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() => {
+                          setPortalSleepHours(preset.sleepHours);
+                          setPortalBedTime(preset.bedTime);
+                          setPortalWakeTime(preset.wakeTime);
+                          setPortalSleep(preset.sleep);
+                          setPortalStress(preset.stress);
+                          setPortalSoreness(preset.soreness);
+                          if (preset.soreness <= 1) setPortalSorenessLocation('none');
+                          setPortalMood(preset.mood);
+                          setPortalHydration(preset.hydration);
+                        }}
+                        className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs font-extrabold transition-all cursor-pointer active:scale-[0.98] ${
+                          isLight
+                            ? 'bg-white border-emerald-200 text-slate-800 hover:border-emerald-400 hover:bg-emerald-50/50'
+                            : 'bg-slate-900 border-white/10 text-slate-100 hover:border-emerald-500/40 hover:bg-emerald-950/40'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {/* 2. QUESTIONÁRIO */}
                 <div className="space-y-4">
                   {/* 1. TEMPO E HORÁRIOS DE SONO */}
@@ -1975,13 +2071,13 @@ const AthletePortal: React.FC = () => {
                           {portalHydration}/10
                         </span>
                       </div>
-                      <div className="grid grid-cols-6 gap-1 pt-1">
+                      <div className="grid grid-cols-6 gap-1.5 pt-1">
                         {[0, 2, 4, 6, 8, 10].map((val) => (
                           <button
                             key={val}
                             type="button"
                             onClick={() => setPortalHydration(val)}
-                            className={`py-1.5 rounded-lg text-xs font-bold border text-center transition-all ${
+                            className={`min-h-[44px] py-2 rounded-lg text-xs font-bold border text-center transition-all tabular-nums ${
                               portalHydration === val
                                 ? 'bg-cyan-500 text-white font-black ring-2 ring-cyan-400'
                                 : isLight ? 'bg-white text-slate-600 border-slate-200' : 'bg-slate-900 text-slate-300 border-white/10'
@@ -2660,59 +2756,59 @@ const AthletePortal: React.FC = () => {
 
       {/* Próximo Treino (Menos Ênfase) */}
       {tomorrowWorkout && (
-        <div className="mx-2 p-4 bg-slate-50 border border-slate-200 rounded-3xl flex items-center justify-between group hover:bg-white transition-colors cursor-pointer"
+        <div className="mx-2 p-4 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-3xl flex items-center justify-between group hover:bg-white dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
              onClick={() => openWorkoutModal(tomorrowWorkout.weekIndex, tomorrowWorkout.dayIndex, tomorrowWorkout.workout)}>
           <div className="flex items-center gap-4">
-            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-xl shadow-sm ${tomorrowWorkout.isDescanso ? 'bg-blue-50 text-blue-500' : 'bg-emerald-100 text-emerald-600'}`}>
+            <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-xl shadow-sm ${tomorrowWorkout.isDescanso ? 'bg-blue-50 dark:bg-blue-500/10 text-blue-500 dark:text-blue-400' : 'bg-emerald-100 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'}`}>
               {tomorrowWorkout.isDescanso ? '🧘' : '👟'}
             </div>
             <div>
               <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest italic flex items-center gap-1.5 flex-wrap">
                 <span>Amanhã {tomorrowWorkout.weekIndex !== todayWorkout?.weekIndex ? `• Semana ${allWeeks[tomorrowWorkout.weekIndex]?.weekNumber}` : ''}</span>
                 {athletePlan?.startDate && (
-                  <span className="text-emerald-600 bg-emerald-100/50 px-1.5 py-0.5 rounded text-[8px] font-extrabold whitespace-nowrap">
+                  <span className="text-emerald-600 dark:text-emerald-400 bg-emerald-100/50 dark:bg-emerald-500/10 px-1.5 py-0.5 rounded text-[8px] font-extrabold whitespace-nowrap">
                     ({formatWorkoutDateShort(parseDateString(tomorrowWorkout.date))})
                   </span>
                 )}
               </p>
-              <h4 className="text-sm font-black text-slate-700 uppercase italic tracking-tighter">{tomorrowWorkout.workout.type}</h4>
+              <h4 className="text-sm font-black text-slate-700 dark:text-slate-100 uppercase italic tracking-tighter">{tomorrowWorkout.workout.type}</h4>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <span className="text-[10px] font-bold text-slate-400 italic">Ver detalhes</span>
-            <PlayCircle className="w-5 h-5 text-slate-200 group-hover:text-emerald-500 transition-colors" />
+            <PlayCircle className="w-5 h-5 text-slate-300 dark:text-slate-600 group-hover:text-emerald-500 transition-colors" />
           </div>
         </div>
       )}
 
       {/* Metas Ativas */}
-      <div className="bg-white rounded-[2rem] p-6 border border-slate-100 shadow-sm overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 rounded-[2rem] p-6 border border-slate-100 dark:border-white/5 shadow-sm overflow-hidden">
         <div className="flex justify-between items-center mb-4">
-          <h3 className="font-black text-slate-800 text-xs uppercase italic tracking-tighter flex items-center gap-2">
+          <h3 className="font-black text-slate-800 dark:text-white text-xs uppercase italic tracking-tighter flex items-center gap-2">
             <Flag className="w-4 h-4 text-emerald-500" /> Suas Metas
           </h3>
           <button 
             onClick={() => setShowGoalModal(true)}
-            className="text-[9px] font-black text-emerald-600 bg-emerald-50 px-2 py-1 rounded-lg border border-emerald-100 hover:bg-emerald-100 transition-colors uppercase italic"
+            className="min-h-[36px] text-[9px] font-black text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-500/10 px-3 py-1.5 rounded-lg border border-emerald-100 dark:border-emerald-500/20 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 transition-colors uppercase italic"
           >
             + Nova Meta
           </button>
         </div>
         <div className="flex gap-4 overflow-x-auto pb-4 no-scrollbar">
           {(!activeAthlete.gamification?.goals || activeAthlete.gamification.goals.filter(g => !g.completed).length === 0) ? (
-            <div className="flex-shrink-0 w-full p-4 bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-center">
+            <div className="flex-shrink-0 w-full p-4 bg-slate-50 dark:bg-slate-950/60 rounded-2xl border border-dashed border-slate-200 dark:border-white/10 text-center">
               <p className="text-[10px] font-bold text-slate-400 italic">Nenhuma meta ativa. Defina novos desafios!</p>
             </div>
           ) : (
             activeAthlete.gamification.goals.filter(g => !g.completed).map(goal => (
-              <div key={goal.id} className="flex-shrink-0 w-48 p-4 bg-slate-50 rounded-2xl border border-slate-100 relative">
+              <div key={goal.id} className="flex-shrink-0 w-48 p-4 bg-slate-50 dark:bg-slate-950/60 rounded-2xl border border-slate-100 dark:border-white/5 relative">
                 <p className="text-[8px] font-black text-slate-400 uppercase italic mb-1">{goal.type}</p>
-                <h4 className="text-xs font-black text-slate-800 italic uppercase mb-2 line-clamp-1">{goal.title}</h4>
-                <div className="flex justify-between items-end mb-1">
-                  <span className="text-[9px] font-black text-emerald-600 italic">{goal.currentValue} / {goal.targetValue}</span>
+                <h4 className="text-xs font-black text-slate-800 dark:text-white italic uppercase mb-2 line-clamp-1">{goal.title}</h4>
+                <div className="flex justify-between items-end mb-1 tabular-nums">
+                  <span className="text-[9px] font-black text-emerald-600 dark:text-emerald-400 italic">{goal.currentValue} / {goal.targetValue}</span>
                   <span className="text-[7px] font-bold text-slate-400 italic">PV: {new Date(goal.deadline).toLocaleDateString()}</span>
                 </div>
-                <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
                   <div 
                     className="h-full bg-emerald-500 rounded-full"
                     style={{ width: `${Math.min(100, (goal.currentValue / goal.targetValue) * 100)}%` }}
@@ -2747,6 +2843,32 @@ const AthletePortal: React.FC = () => {
         </div>
       )}
 
+      {/* Integração Bidirecional Strava & Garmin */}
+      <div className={`rounded-[2rem] p-5 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+        isLight ? 'bg-white border-slate-200 text-slate-900 shadow-sm' : 'bg-slate-900 border-white/10 text-white shadow-sm'
+      }`}>
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-11 h-11 rounded-2xl bg-orange-500/15 text-orange-500 flex items-center justify-center shrink-0">
+            <Watch className="w-5 h-5" />
+          </div>
+          <div className="min-w-0">
+            <h3 className="text-xs font-black uppercase italic tracking-tight">
+              Strava &amp; Garmin
+            </h3>
+            <p className={`text-xs ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+              Importe corridas do relógio e envie seus treinos do ProRun
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowStravaModal(true)}
+          className="min-h-[44px] px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold shrink-0 cursor-pointer transition-colors"
+        >
+          Sincronizar / Exportar
+        </button>
+      </div>
+
       {/* Resumo Semanal Mini - Constância da Semana */}
       <div className="bg-white dark:bg-slate-900 rounded-[2rem] p-6 border border-slate-100 dark:border-white/5 shadow-sm space-y-5">
         <div className="flex justify-between items-center flex-wrap gap-2">
@@ -2760,9 +2882,59 @@ const AthletePortal: React.FC = () => {
               </p>
             )}
           </div>
-          <span className="text-[10px] font-black text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1 rounded-full uppercase italic border border-emerald-100 dark:border-emerald-500/20">
-            {weeklyProgress.completed}/{weeklyProgress.total} Concluídos
-          </span>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-black text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1 rounded-full uppercase italic border border-emerald-100 dark:border-emerald-500/20 tabular-nums">
+              {weeklyProgress.completed}/{weeklyProgress.total} Concluídos
+            </span>
+            <button
+              type="button"
+              onClick={() => navigate('/progress')}
+              className="text-[10px] font-black text-slate-600 dark:text-slate-300 hover:text-emerald-600 dark:hover:text-emerald-400 px-2.5 py-1 rounded-full border border-slate-200 dark:border-white/10 transition-colors"
+            >
+              Ver evolução
+            </button>
+          </div>
+        </div>
+
+        {/* Metas Semanal e Mensal em KM */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className={`p-3.5 rounded-2xl border space-y-2 ${isLight ? 'bg-slate-50 border-slate-200/80' : 'bg-slate-950/70 border-white/5'}`}>
+            <div className="flex items-center justify-between text-[11px] font-bold">
+              <span className={isLight ? 'text-slate-600' : 'text-slate-300'}>Meta semanal (km)</span>
+              <span className="font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
+                {formatDistance(consistencyGoals.weekly.completedKm)} / {formatDistance(consistencyGoals.weekly.plannedKm)} km
+              </span>
+            </div>
+            <div className={`h-2 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-slate-800'}`}>
+              <div
+                className="h-full rounded-full bg-emerald-500 transition-all duration-500"
+                style={{ width: `${Math.min(100, consistencyGoals.weekly.kmPct)}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+              <span>{consistencyGoals.weekly.kmPct}% concluído</span>
+              <span>{consistencyGoals.weekly.remainingKm > 0 ? `Faltam ${formatDistance(consistencyGoals.weekly.remainingKm)} km` : 'Meta batida'}</span>
+            </div>
+          </div>
+
+          <div className={`p-3.5 rounded-2xl border space-y-2 ${isLight ? 'bg-slate-50 border-slate-200/80' : 'bg-slate-950/70 border-white/5'}`}>
+            <div className="flex items-center justify-between text-[11px] font-bold">
+              <span className={isLight ? 'text-slate-600' : 'text-slate-300'}>Meta mensal ({consistencyGoals.monthly.monthLabel})</span>
+              <span className="font-black text-sky-600 dark:text-sky-400 tabular-nums">
+                {formatDistance(consistencyGoals.monthly.completedKm)} / {formatDistance(consistencyGoals.monthly.plannedKm)} km
+              </span>
+            </div>
+            <div className={`h-2 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-slate-800'}`}>
+              <div
+                className="h-full rounded-full bg-sky-500 transition-all duration-500"
+                style={{ width: `${Math.min(100, consistencyGoals.monthly.kmPct)}%` }}
+              />
+            </div>
+            <div className="flex items-center justify-between text-[10px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+              <span>{consistencyGoals.monthly.completedSessions}/{consistencyGoals.monthly.plannedSessions} sessões</span>
+              <span>{consistencyGoals.monthly.kmPct}% do mês</span>
+            </div>
+          </div>
         </div>
         
         {/* Barra dos 7 Dias da Semana com Cores do Treino Proposto */}
@@ -3113,7 +3285,24 @@ const AthletePortal: React.FC = () => {
                   'Volume'
                 ]}
               />
-              <Bar dataKey="km" fill="url(#barGradient)" radius={[8, 8, 0, 0]} barSize={28} >
+              <Bar dataKey="km" radius={[8, 8, 0, 0]} barSize={28} >
+                 {activityWeeks.map((w, idx) => {
+                   const real = (w.workouts || []).reduce((acc: number, curr: any) => {
+                     if (curr.completed) {
+                       const d = curr.actualDistance !== undefined && curr.actualDistance !== null && curr.actualDistance !== ''
+                         ? Number(String(curr.actualDistance).replace(',', '.'))
+                         : (Number(curr.distance) || 0);
+                       return acc + (isNaN(d) ? 0 : d);
+                     }
+                     return acc;
+                   }, 0);
+                   return (
+                     <Cell
+                       key={`week-bar-${w.id || idx}`}
+                       fill={real > 0 ? 'url(#barGradient)' : isLight ? '#cbd5e1' : '#334155'}
+                     />
+                   );
+                 })}
                  <LabelList 
                    dataKey="km" 
                    position="top" 
@@ -3131,11 +3320,18 @@ const AthletePortal: React.FC = () => {
           </ResponsiveContainer>
         </div>
         
-        <p className={`text-[10px] font-extrabold uppercase italic tracking-widest text-center mt-6 ${
-          isLight ? 'text-slate-600' : 'text-slate-200'
+        <div className={`flex flex-wrap items-center justify-center gap-4 text-[11px] font-bold mt-5 ${
+          isLight ? 'text-slate-600' : 'text-slate-300'
         }`}>
-          Volume total acumulado (KM) por semana
-        </p>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-3 h-3 rounded-sm bg-emerald-500 inline-block" aria-hidden="true" />
+            Executado (km reais)
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className={`w-3 h-3 rounded-sm inline-block ${isLight ? 'bg-slate-300' : 'bg-slate-700'}`} aria-hidden="true" />
+            Planejado (semana futura / pendente)
+          </span>
+        </div>
       </div>
 
       {activeAthlete?.gender==='female'&&<MenstrualReadinessSummary value={activeAthlete.lastReadiness||{}} date={activeAthlete.lastReadiness?.date} showEmpty/>}
@@ -3413,7 +3609,7 @@ const AthletePortal: React.FC = () => {
                     isLight ? 'text-amber-600' : 'text-amber-300'
                   }`}>
                     <Zap className="w-3.5 h-3.5" />
-                    Fadiga
+                    Estresse / Fadiga
                   </span>
                   <span className={`text-[10px] font-mono font-black ${isLight ? 'text-amber-600' : 'text-amber-300'}`}>
                     {currentStress !== null ? `${currentStress}/10` : '--'}
@@ -3424,11 +3620,11 @@ const AthletePortal: React.FC = () => {
                   <div className="flex items-baseline justify-between">
                     <span className={`text-lg font-black font-mono leading-none ${isLight ? 'text-slate-800' : 'text-white'}`}>
                       {currentStress !== null 
-                        ? (currentStress <= 3 ? 'Baixa' : currentStress <= 6 ? 'Moderada' : 'Alta')
+                        ? (currentStress <= 3 ? 'Baixo' : currentStress <= 6 ? 'Moderado' : 'Alto')
                         : '--'}
                     </span>
                     <span className={`text-[9px] font-bold uppercase ${isLight ? 'text-slate-500' : 'text-slate-300'}`}>
-                      Sensação Física
+                      Carga Mental & Física
                     </span>
                   </div>
 
@@ -4964,6 +5160,272 @@ const AthletePortal: React.FC = () => {
                   )}
                 </>
               )}
+              {selectedWorkout.data.completed && (
+                <div className={`mt-4 p-4 rounded-2xl border space-y-2.5 ${
+                  isLight ? 'bg-slate-50 border-slate-200 text-slate-900' : 'bg-slate-950/60 border-white/10 text-slate-100'
+                }`}>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className={`text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 ${
+                      isLight ? 'text-slate-700' : 'text-slate-300'
+                    }`}>
+                      <Watch className="w-3.5 h-3.5 text-orange-500" /> Strava &amp; Garmin
+                    </span>
+                    {(selectedWorkout.data.gpsRoute?.stravaExportedId || selectedWorkout.data.gpsRoute?.stravaActivityId) && (
+                      <a
+                        href={`https://www.strava.com/activities/${selectedWorkout.data.gpsRoute?.stravaExportedId || selectedWorkout.data.gpsRoute?.stravaActivityId}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-xs font-bold text-orange-600 dark:text-orange-400 inline-flex items-center gap-1 hover:underline"
+                      >
+                        Ver no Strava <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={isExportingWorkoutToStrava}
+                      onClick={async () => {
+                        if (!activeAthlete || isExportingWorkoutToStrava) return;
+                        setIsExportingWorkoutToStrava(true);
+                        setWorkoutStravaError('');
+                        setWorkoutStravaSuccess('');
+                        try {
+                          const routeForExport = currentGpsRoute || (hasRecordedGpsRoute(selectedWorkout.data.gpsRoute) ? selectedWorkout.data.gpsRoute : undefined);
+                          const distKm = Number(String(actualDistanceValue || selectedWorkout.data.actualDistance || selectedWorkout.data.distance || 0).replace(',', '.')) || 0;
+                          const durSec =
+                            parseDurationTextToSeconds(actualDurationValue || selectedWorkout.data.actualDuration) ||
+                            routeForExport?.totalDurationSeconds ||
+                            (selectedWorkout.data.durationMinutes ? selectedWorkout.data.durationMinutes * 60 : 1800);
+                          const hr = actualHeartRateValue ? Number(actualHeartRateValue) : selectedWorkout.data.avgHeartRate;
+                          const res = await exportWorkoutToStrava(activeAthlete.id, {
+                            title: editCustomDescription || selectedWorkout.data.customDescription || selectedWorkout.data.type,
+                            workoutType: editWorkoutType || selectedWorkout.data.type,
+                            date: selectedWorkout.data.date,
+                            distanceKm: distKm,
+                            durationSeconds: durSec,
+                            avgHeartRate: hr,
+                            calories: routeForExport?.calories,
+                            feedback: feedbackText || selectedWorkout.data.feedback,
+                            route: routeForExport,
+                          });
+                          const exportedId = Number(res.stravaActivityId || res.uploadId || 0);
+                          const exportedAt = new Date().toISOString();
+                          if (exportedId > 0) {
+                            const nextGps = {
+                              ...(selectedWorkout.data.gpsRoute && typeof selectedWorkout.data.gpsRoute === 'object' ? selectedWorkout.data.gpsRoute : {}),
+                              stravaExportedId: exportedId,
+                              stravaExportedAt: exportedAt,
+                            };
+                            await updateWorkoutStatus(
+                              activeAthlete.id,
+                              selectedWorkout.weekIndex,
+                              selectedWorkout.dayIndex,
+                              true,
+                              feedbackText || selectedWorkout.data.feedback || '',
+                              rpeValue || selectedWorkout.data.rpe || 0,
+                              selectedWorkout.data.exercises,
+                              distKm,
+                              undefined,
+                              undefined,
+                              undefined,
+                              undefined,
+                              undefined,
+                              undefined,
+                              nextGps,
+                              selectedWorkout.data.structuredWorkout?.steps,
+                              actualDurationValue || selectedWorkout.data.actualDuration,
+                              hr
+                            );
+                            setSelectedWorkout((prev) =>
+                              prev
+                                ? { ...prev, data: { ...prev.data, gpsRoute: nextGps } }
+                                : null
+                            );
+                          }
+                          setWorkoutStravaSuccess('Treino enviado para o Strava!');
+                        } catch (err: any) {
+                          setWorkoutStravaError(err?.message || 'Não foi possível enviar ao Strava.');
+                        } finally {
+                          setIsExportingWorkoutToStrava(false);
+                        }
+                      }}
+                      className="min-h-[44px] px-3.5 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                    >
+                      {isExportingWorkoutToStrava ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowUpFromLine className="w-3.5 h-3.5" />}
+                      {selectedWorkout.data.gpsRoute?.stravaExportedId ? 'Reenviar ao Strava' : 'Enviar ao Strava'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const routeForExport = currentGpsRoute || (hasRecordedGpsRoute(selectedWorkout.data.gpsRoute) ? selectedWorkout.data.gpsRoute : undefined);
+                        const distKm = Number(String(actualDistanceValue || selectedWorkout.data.actualDistance || selectedWorkout.data.distance || 0).replace(',', '.')) || 0;
+                        const durSec =
+                          parseDurationTextToSeconds(actualDurationValue || selectedWorkout.data.actualDuration) ||
+                          routeForExport?.totalDurationSeconds ||
+                          (selectedWorkout.data.durationMinutes ? selectedWorkout.data.durationMinutes * 60 : 1800);
+                        const hr = actualHeartRateValue ? Number(actualHeartRateValue) : selectedWorkout.data.avgHeartRate;
+                        const tcx = buildTcxDocument({
+                          title: editCustomDescription || selectedWorkout.data.customDescription || selectedWorkout.data.type,
+                          workoutType: editWorkoutType || selectedWorkout.data.type,
+                          date: selectedWorkout.data.date,
+                          distanceKm: distKm,
+                          durationSeconds: durSec,
+                          avgHeartRate: hr,
+                          calories: routeForExport?.calories,
+                          feedback: feedbackText || selectedWorkout.data.feedback,
+                          route: routeForExport,
+                        });
+                        downloadWorkoutFile(`prorun-${selectedWorkout.data.date || 'treino'}.tcx`, tcx);
+                      }}
+                      className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                        isLight ? 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100' : 'bg-slate-900 border-white/10 text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      <Download className="w-3.5 h-3.5" /> Baixar .TCX (Garmin)
+                    </button>
+                    {((currentGpsRoute?.points?.length || 0) >= 2 || (selectedWorkout.data.gpsRoute?.points?.length || 0) >= 2 || Boolean(currentGpsRoute?.polyline || selectedWorkout.data.gpsRoute?.polyline)) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const routeForExport = currentGpsRoute || selectedWorkout.data.gpsRoute;
+                          const distKm = Number(String(actualDistanceValue || selectedWorkout.data.actualDistance || selectedWorkout.data.distance || 0).replace(',', '.')) || 0;
+                          const durSec =
+                            parseDurationTextToSeconds(actualDurationValue || selectedWorkout.data.actualDuration) ||
+                            routeForExport?.totalDurationSeconds ||
+                            1800;
+                          const gpx = buildGpxDocument({
+                            title: editCustomDescription || selectedWorkout.data.customDescription || selectedWorkout.data.type,
+                            workoutType: editWorkoutType || selectedWorkout.data.type,
+                            date: selectedWorkout.data.date,
+                            distanceKm: distKm,
+                            durationSeconds: durSec,
+                            avgHeartRate: actualHeartRateValue ? Number(actualHeartRateValue) : selectedWorkout.data.avgHeartRate,
+                            calories: routeForExport?.calories,
+                            feedback: feedbackText || selectedWorkout.data.feedback,
+                            route: routeForExport,
+                          });
+                          downloadWorkoutFile(`prorun-${selectedWorkout.data.date || 'treino'}.gpx`, gpx);
+                        }}
+                        className={`min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${
+                          isLight ? 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100' : 'bg-slate-900 border-white/10 text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        <Download className="w-3.5 h-3.5" /> .GPX
+                      </button>
+                    )}
+                  </div>
+                  {workoutStravaError && (
+                    <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-red-500 font-semibold">
+                      <span>{workoutStravaError}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedWorkout(null);
+                          setShowStravaModal(true);
+                        }}
+                        className="underline font-bold cursor-pointer"
+                      >
+                        Abrir conexões Strava
+                      </button>
+                    </div>
+                  )}
+                  {workoutStravaSuccess && (
+                    <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">{workoutStravaSuccess}</p>
+                  )}
+                </div>
+              )}
+              {(selectedWorkout.data.coachFeedback || selectedWorkout.data.coachReaction || (userRole === 'coach' && selectedWorkout.data.completed)) && (
+                <div className={`mt-4 p-4 rounded-2xl border space-y-3 ${
+                  isLight ? 'bg-emerald-50/80 border-emerald-200 text-slate-900' : 'bg-emerald-950/30 border-emerald-500/25 text-slate-100'
+                }`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 ${
+                      isLight ? 'text-emerald-800' : 'text-emerald-300'
+                    }`}>
+                      <MessageSquare className="w-3.5 h-3.5" /> Resposta do Treinador
+                    </span>
+                    {selectedWorkout.data.coachReaction && (
+                      <span className="text-base leading-none">{selectedWorkout.data.coachReaction}</span>
+                    )}
+                  </div>
+
+                  {selectedWorkout.data.coachFeedback && (
+                    <p className={`text-xs leading-relaxed font-medium ${isLight ? 'text-slate-700' : 'text-slate-200'}`}>
+                      {selectedWorkout.data.coachFeedback}
+                    </p>
+                  )}
+
+                  {userRole === 'coach' && selectedWorkout.data.completed && (
+                    <div className="space-y-2.5 pt-2 border-t border-emerald-500/15">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {['👏', '🔥', '💪', '🎯'].map((emoji) => (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={() => setCoachReplyReaction(prev => prev === emoji ? '' : emoji)}
+                            className={`min-h-[44px] min-w-[44px] px-3 rounded-xl border text-base transition-all cursor-pointer ${
+                              coachReplyReaction === emoji
+                                ? 'bg-emerald-500 border-emerald-400 text-white shadow-sm'
+                                : isLight
+                                  ? 'bg-white border-emerald-200 hover:bg-emerald-100/60'
+                                  : 'bg-slate-900 border-white/10 hover:bg-slate-800'
+                            }`}
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+                      <textarea
+                        rows={2}
+                        value={coachReplyText}
+                        onChange={(e) => setCoachReplyText(e.target.value)}
+                        placeholder="Escreva um retorno curto para o aluno sobre este treino..."
+                        className={`w-full rounded-xl border px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-emerald-500 ${
+                          isLight ? 'bg-white border-emerald-200 text-slate-900' : 'bg-slate-900 border-white/10 text-white'
+                        }`}
+                      />
+                      {coachReplyError && (
+                        <p className="text-xs font-semibold text-red-500">{coachReplyError}</p>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isSavingCoachReply}
+                        onClick={async () => {
+                          if (!activeAthlete || isSavingCoachReply) return;
+                          setIsSavingCoachReply(true);
+                          setCoachReplyError('');
+                          try {
+                            await saveCoachWorkoutFeedback({
+                              athleteId: activeAthlete.id,
+                              weekIndex: selectedWorkout.weekIndex,
+                              dayIndex: selectedWorkout.dayIndex,
+                              coachFeedback: coachReplyText,
+                              coachReaction: coachReplyReaction || undefined
+                            });
+                            setSelectedWorkout(prev => prev ? {
+                              ...prev,
+                              data: {
+                                ...prev.data,
+                                coachFeedback: coachReplyText.trim() || undefined,
+                                coachReaction: coachReplyReaction || undefined,
+                                coachFeedbackAt: (coachReplyText.trim() || coachReplyReaction) ? new Date().toISOString() : undefined
+                              }
+                            } : null);
+                          } catch (err: any) {
+                            setCoachReplyError(err?.message || 'Não foi possível salvar o retorno.');
+                          } finally {
+                            setIsSavingCoachReply(false);
+                          }
+                        }}
+                        className="min-h-[44px] w-full sm:w-auto px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-all disabled:opacity-50 cursor-pointer"
+                      >
+                        {isSavingCoachReply ? 'Salvando resposta...' : 'Salvar resposta do treinador'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
               {workoutSaveError && (
                 <p role="alert" className="mt-4 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs font-semibold text-red-400">
                   {workoutSaveError}
@@ -5751,6 +6213,75 @@ const AthletePortal: React.FC = () => {
           </div>
         </div>,
         document.body
+      )}
+      {activeAthlete && (
+        <StravaSyncModal
+          isOpen={showStravaModal}
+          onClose={() => setShowStravaModal(false)}
+          athlete={activeAthlete}
+          plan={athletePlan}
+          isLight={isLight}
+          onImportAsFreeRun={(run) => saveFreeRun(activeAthlete.id, run)}
+          onImportIntoScheduledWorkout={({ weekIndex, dayIndex, distanceKm, durationStr, avgHeartRate, feedback, gpsRoute }) =>
+            updateWorkoutStatus(
+              activeAthlete.id,
+              weekIndex,
+              dayIndex,
+              true,
+              feedback,
+              undefined,
+              undefined,
+              distanceKm,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              gpsRoute,
+              undefined,
+              durationStr,
+              avgHeartRate
+            )
+          }
+          onMarkExportedFreeRun={(run) => saveFreeRun(activeAthlete.id, run)}
+          onMarkExportedPlannedWorkout={({ weekIndex, dayIndex, workout, stravaExportedId, stravaExportedAt }) => {
+            const nextGps = {
+              ...(workout?.gpsRoute && typeof workout.gpsRoute === 'object' ? workout.gpsRoute : {}),
+              stravaExportedId,
+              stravaExportedAt,
+            };
+            return updateWorkoutStatus(
+              activeAthlete.id,
+              weekIndex,
+              dayIndex,
+              true,
+              workout?.feedback || '',
+              workout?.rpe,
+              workout?.exercises,
+              workout?.actualDistance ?? workout?.distance,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              nextGps,
+              workout?.structuredWorkout?.steps,
+              workout?.actualDuration,
+              workout?.avgHeartRate
+            );
+          }}
+          onNotify={(title, message, type = 'success') =>
+            addNotification({
+              title,
+              message,
+              type,
+              category: 'workout',
+              link: '/athlete-portal',
+            } as any)
+          }
+        />
       )}
     </div>
   );

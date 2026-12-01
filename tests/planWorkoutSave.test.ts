@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildAuthoritativeCoachFeedbackUpdate,
   buildAuthoritativeFreeRunPlan,
   buildAuthoritativeWorkoutPlanUpdate,
   formatWorkoutSaveErrorMessage,
@@ -262,3 +263,147 @@ test('formatWorkoutSaveErrorMessage distinguishes expired auth session from gene
     /Não foi possível salvar/i
   );
 });
+
+test('buildAuthoritativeCoachFeedbackUpdate persists reply on planned workout and freeRun without breaking athlete guard_plan_write', () => {
+  const dbPlan = {
+    weeks: [
+      {
+        id: 'w1',
+        phase: 'Base',
+        weekNumber: 1,
+        totalVolume: 8,
+        actualVolume: 8,
+        isVisible: true,
+        workouts: [
+          {
+            day: 'Quarta-feira',
+            type: 'Rodagem',
+            distance: 8,
+            actualDistance: 8,
+            actualDuration: '44:00',
+            completed: true,
+            feedback: 'Ritmo confortável',
+            rpe: 5,
+          },
+        ],
+      },
+    ],
+    freeRuns: [
+      {
+        id: 'fr-coach-1',
+        day: 'sábado',
+        date: '2026-11-28',
+        type: 'Rodagem',
+        customDescription: 'Corrida no parque',
+        completed: true,
+        actualDistance: 5,
+        actualDuration: '28:00',
+      },
+    ],
+  };
+
+  const plannedReply = buildAuthoritativeCoachFeedbackUpdate({
+    dbPlan,
+    weekIndex: 0,
+    dayIndex: 0,
+    coachFeedback: 'Excelente controle de ritmo nessa rodagem!',
+    coachReaction: '🔥',
+    coachFeedbackAt: '2026-11-30T10:00:00Z',
+  });
+
+  assert.equal(plannedReply.planForUi.weeks[0].workouts[0].coachFeedback, 'Excelente controle de ritmo nessa rodagem!');
+  assert.equal(plannedReply.planForUi.weeks[0].workouts[0].coachReaction, '🔥');
+
+  // If the athlete later edits their RPE/feedback on that workout, coach fields stay intact and guard_plan_write passes
+  const athleteLaterEdit = buildAuthoritativeWorkoutPlanUpdate({
+    dbPlan: plannedReply.planForDb,
+    fallbackPlan: plannedReply.planForUi,
+    weekIndex: 0,
+    dayIndex: 0,
+    isCoach: false,
+    patch: {
+      completed: true,
+      feedback: 'Ritmo confortável e solto',
+      rpe: 4,
+    },
+  });
+  assertPassesLiveGuardPlanWrite(plannedReply.planForDb, athleteLaterEdit.planForDb);
+  assert.equal(athleteLaterEdit.planForUi.weeks[0].workouts[0].coachFeedback, 'Excelente controle de ritmo nessa rodagem!');
+
+  const freeReply = buildAuthoritativeCoachFeedbackUpdate({
+    dbPlan: plannedReply.planForDb,
+    isFreeRun: true,
+    freeRunId: 'fr-coach-1',
+    coachFeedback: 'Ótimo giro leve!',
+    coachReaction: '👏',
+    coachFeedbackAt: '2026-11-30T11:00:00Z',
+  });
+  assert.equal(freeReply.planForUi.freeRuns?.[0].coachFeedback, 'Ótimo giro leve!');
+  assert.equal(freeReply.planForUi.freeRuns?.[0].coachReaction, '👏');
+});
+
+test('Strava export metadata inside gpsRoute passes guard_plan_write and is preserved across athlete edits', () => {
+  const dbPlan = {
+    weeks: [
+      {
+        id: 'w1',
+        phase: 'Base',
+        weekNumber: 1,
+        totalVolume: 6,
+        actualVolume: 6,
+        isVisible: true,
+        workouts: [
+          {
+            day: 'Terça-feira',
+            type: 'Rodagem',
+            distance: 6,
+            actualDistance: 6,
+            actualDuration: '32:00',
+            completed: true,
+            feedback: 'Esteira',
+          },
+        ],
+      },
+    ],
+  };
+
+  const exportedUpdate = buildAuthoritativeWorkoutPlanUpdate({
+    dbPlan,
+    fallbackPlan: { ...(dbPlan as any), freeRuns: [] },
+    weekIndex: 0,
+    dayIndex: 0,
+    isCoach: false,
+    patch: {
+      completed: true,
+      feedback: 'Esteira',
+      actualDistance: 6,
+      actualDuration: '32:00',
+      gpsRoute: {
+        stravaExportedId: 12345678,
+        stravaExportedAt: '2026-11-30T12:00:00Z',
+      },
+    },
+  });
+
+  assertPassesLiveGuardPlanWrite(dbPlan, exportedUpdate.planForDb);
+  assert.equal(hasRecordedGpsRoute(exportedUpdate.updatedWorkout.gpsRoute), false);
+  assert.equal(exportedUpdate.updatedWorkout.gpsRoute.stravaExportedId, 12345678);
+
+  const afterClearingShoe = buildAuthoritativeWorkoutPlanUpdate({
+    dbPlan: exportedUpdate.planForDb,
+    fallbackPlan: exportedUpdate.planForUi,
+    weekIndex: 0,
+    dayIndex: 0,
+    isCoach: false,
+    shoes: [sampleShoe],
+    patch: {
+      completed: true,
+      feedback: 'Esteira ajustada',
+      shoeId: null,
+    },
+  });
+
+  assertPassesLiveGuardPlanWrite(exportedUpdate.planForDb, afterClearingShoe.planForDb);
+  assert.equal(afterClearingShoe.updatedWorkout.gpsRoute.stravaExportedId, 12345678);
+});
+

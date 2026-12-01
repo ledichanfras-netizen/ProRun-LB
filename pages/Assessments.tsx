@@ -90,7 +90,7 @@ const Assessments: React.FC = () => {
   const handleSaveAssessment = async () => {
     if (isReadOnly || isSavingAssessment) return;
     if (!activeAthlete || !calculatedVo2) {
-      alert('Preencha os dados do teste para calcular o VDOT antes de salvar.');
+      alert('Preencha os dados do teste para calcular o Índice Aeróbico antes de salvar.');
       return;
     }
 
@@ -260,16 +260,16 @@ const Assessments: React.FC = () => {
         portalRoot
       )}
       {deleteModal.isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-3xl shadow-2xl p-6 max-w-sm w-full animate-fade-in-up border-l-8 border-red-500">
-             <div className="flex items-center gap-3 text-red-600 mb-4">
-               <div className="bg-red-50 p-2 rounded-full"><AlertTriangle className="w-6 h-6" /></div>
-               <h3 className="text-xl font-black uppercase italic tracking-tighter">Excluir Avaliação?</h3>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl p-6 max-w-sm w-full animate-fade-in-up border border-red-200 dark:border-red-500/30">
+             <div className="flex items-center gap-3 text-red-600 dark:text-red-400 mb-3">
+               <div className="bg-red-50 dark:bg-red-500/15 p-2.5 rounded-xl"><AlertTriangle className="w-5 h-5" /></div>
+               <h3 className="text-lg font-black tracking-tight text-slate-900 dark:text-white">Excluir Avaliação?</h3>
              </div>
-             <p className="text-slate-600 mb-6 text-sm font-medium italic">As métricas do atleta podem ser recalculadas com base no registro anterior.</p>
+             <p className="text-slate-600 dark:text-slate-300 mb-6 text-sm">As métricas do atleta serão recalculadas com base no registro anterior.</p>
              <div className="flex gap-3 justify-end">
-               <button onClick={() => setDeleteModal({ isOpen: false, id: null })} className="px-6 py-2 text-slate-400 font-black text-xs uppercase hover:text-slate-600 transition">Cancelar</button>
-               <button onClick={executeDelete} className="px-6 py-2 bg-red-600 text-white rounded-xl font-black text-xs uppercase shadow-md transition hover:bg-red-700">Confirmar</button>
+               <button type="button" onClick={() => setDeleteModal({ isOpen: false, id: null })} className="min-h-[44px] px-5 py-2 text-slate-600 dark:text-slate-300 font-bold text-xs rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer">Cancelar</button>
+               <button type="button" onClick={executeDelete} className="min-h-[44px] px-5 py-2 bg-red-600 text-white rounded-xl font-bold text-xs shadow-sm transition hover:bg-red-700 cursor-pointer">Confirmar</button>
              </div>
           </div>
         </div>
@@ -322,57 +322,150 @@ const Assessments: React.FC = () => {
           {/* Footer Informativo do preview */}
           <div className="mt-4 flex justify-between items-center text-slate-400 text-[10px] uppercase italic font-bold tracking-wider px-3 md:px-6">
             <span>Atleta: {activeAthlete.name}</span>
-            <span>Estilo: Jack Daniels VDOT ({activeAthlete.metrics.vdot})</span>
+            <span>Índice Aeróbico: {activeAthlete.metrics.vdot}</span>
           </div>
         </div>
       )}
 
-      <header className="flex justify-between items-center">
+      <header className="flex flex-wrap justify-between items-center gap-4">
         <div>
-          <h1 className="text-2xl font-black text-white uppercase italic tracking-tighter">Avaliações & Zonas</h1>
-          <p className="text-slate-300 font-medium">Configuração técnica personalizada.</p>
+          <h1 className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white tracking-tight">
+            {isReadOnly ? 'Minhas Zonas de Treino' : 'Avaliações & Zonas'}
+          </h1>
+          <p className="text-slate-600 dark:text-slate-300 text-sm font-medium mt-1">
+            {isReadOnly
+              ? 'Seus ritmos ideais de rodagem, longão, limiar e tiros em linguagem simples.'
+              : 'Avaliação aeróbica, zonas de ritmo e tabela de passagens.'}
+          </p>
         </div>
         {activeAthlete && (
           <div className="flex flex-wrap items-center gap-2">
             <button 
+              type="button"
               onClick={() => setIsPreviewOpen(true)}
-              className="bg-slate-800 text-slate-200 border border-slate-700 px-4 py-2.5 rounded-xl font-bold flex items-center gap-2 hover:bg-slate-700 hover:text-white transition shadow-md uppercase text-[10px] italic tracking-widest"
+              className="min-h-[44px] bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700 px-4 py-2.5 rounded-xl font-bold flex items-center gap-2 hover:bg-slate-50 dark:hover:bg-slate-700 transition shadow-sm text-xs cursor-pointer"
             >
-              <Eye className="w-4 h-4 text-emerald-400" />
+              <Eye className="w-4 h-4 text-emerald-500" />
               Visualizar
             </button>
             <button 
+              type="button"
               onClick={handleDownloadImage}
               disabled={exportLoading}
-              className="bg-emerald-500 hover:bg-emerald-600 text-slate-950 px-4 py-2.5 rounded-xl font-black flex items-center gap-2 transition shadow-lg uppercase text-[10px] italic tracking-widest disabled:opacity-50"
+              className="min-h-[44px] bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2.5 rounded-xl font-bold flex items-center gap-2 transition shadow-sm text-xs disabled:opacity-50 cursor-pointer"
             >
               {exportLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-              {exportLoading ? 'GERANDO...' : 'JPEG Alta Definição'}
+              {exportLoading ? 'Gerando...' : 'Baixar Zonas (JPEG)'}
             </button>
           </div>
         )}
       </header>
 
+      {activeAthlete && paces.length > 0 && (() => {
+        const activeIndex = calculatedVo2 || activeAthlete.metrics.vdot || 30;
+        const levelName = racePredictions[0]?.level || activeAthlete.experience;
+        const z1 = paces.find((p) => p.zone === 'Z1');
+        const z2 = paces.find((p) => p.zone === 'Z2');
+        const z3 = paces.find((p) => p.zone === 'Z3');
+        const z4 = paces.find((p) => p.zone === 'Z4');
+        const z5 = paces.find((p) => p.zone === 'Z5');
+        const pred5k = racePredictions.find((p) => p.distanceName === '5K');
+        const pred10k = racePredictions.find((p) => p.distanceName === '10K');
+
+        return (
+          <section className="rounded-3xl border border-emerald-500/30 bg-white dark:bg-slate-900/80 p-5 sm:p-6 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400">
+                  Resumo Prático das Suas Zonas
+                </p>
+                <h2 className="text-lg font-black text-slate-900 dark:text-white tracking-tight">
+                  Índice de Corrida {activeIndex} · {levelName}
+                </h2>
+              </div>
+              {(pred5k || pred10k) && (
+                <div className="flex flex-wrap items-center gap-4 text-xs font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                  {pred5k && (
+                    <span>
+                      5K estimado: <strong className="text-slate-900 dark:text-white">{pred5k.estimatedTime}</strong>
+                    </span>
+                  )}
+                  {pred10k && (
+                    <span>
+                      10K estimado: <strong className="text-emerald-600 dark:text-emerald-400">{pred10k.estimatedTime}</strong>
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3.5">
+                <p className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">Ritmo Leve (Z1)</p>
+                <p className="text-lg font-black text-slate-900 dark:text-white tabular-nums mt-1">
+                  {z1 ? `${z1.minPace} – ${z1.maxPace}` : '--'}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Rodagens e regenerativos</p>
+              </div>
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3.5">
+                <p className="text-[11px] font-bold text-sky-700 dark:text-sky-400">Ritmo Longo (Z2)</p>
+                <p className="text-lg font-black text-slate-900 dark:text-white tabular-nums mt-1">
+                  {z2 ? `${z2.minPace} – ${z2.maxPace}` : '--'}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Longões e ritmo de prova</p>
+              </div>
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3.5">
+                <p className="text-[11px] font-bold text-amber-700 dark:text-amber-400">Limiar (Z3)</p>
+                <p className="text-lg font-black text-slate-900 dark:text-white tabular-nums mt-1">
+                  {z3 ? `${z3.minPace} – ${z3.maxPace}` : '--'}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Ritmo forte controlado</p>
+              </div>
+              <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3.5">
+                <p className="text-[11px] font-bold text-rose-700 dark:text-rose-400">Tiros (Z4 / Z5)</p>
+                <p className="text-lg font-black text-slate-900 dark:text-white tabular-nums mt-1">
+                  {z4 ? `${z4.minPace}` : '--'}{z5 ? ` · ${z5.minPace}` : ''}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Intervalados e velocidade</p>
+              </div>
+            </div>
+          </section>
+        );
+      })()}
+
       {!activeAthlete ? (
-         <div className="bg-emerald-50 border-l-4 border-emerald-500 p-6 rounded-r-3xl flex items-center gap-4 shadow-sm">
-            <AlertCircle className="h-8 w-8 text-emerald-500" />
-            <p className="text-sm text-emerald-700 font-black uppercase italic tracking-tight">Selecione um atleta no menu lateral para gerenciar as zonas.</p>
+         <div className="bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-500/30 p-6 rounded-3xl flex items-center gap-4 shadow-sm">
+            <AlertCircle className="h-7 w-7 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <p className="text-sm text-emerald-800 dark:text-emerald-200 font-bold">Selecione um atleta no menu lateral para gerenciar as zonas.</p>
           </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="space-y-6">
-            <div className={`bg-slate-900/50 p-6 rounded-3xl shadow-xl border ${editingId ? 'border-emerald-500 ring-4 ring-emerald-500/10' : 'border-white/5'}`}>
+            <div className={`bg-white dark:bg-slate-900/90 p-6 rounded-3xl shadow-sm border ${editingId ? 'border-emerald-500 ring-2 ring-emerald-500/20' : 'border-slate-200 dark:border-slate-800'}`}>
               <div className="flex justify-between items-start mb-4">
-                <h2 className="text-lg font-black flex items-center gap-2 text-white uppercase italic tracking-tighter">
-                  <Calculator className="text-emerald-400 w-5 h-5" /> 
+                <h2 className="text-lg font-black flex items-center gap-2 text-slate-900 dark:text-white tracking-tight">
+                  <Calculator className="text-emerald-500 w-5 h-5" /> 
                   {isReadOnly ? 'Simulador' : editingId ? 'Editar Teste' : 'Novo Teste'}
                 </h2>
-                {editingId && <button onClick={handleCancelEdit} className="text-slate-400 hover:text-white transition"><X className="w-5 h-5" /></button>}
+                {editingId && (
+                  <button type="button" onClick={handleCancelEdit} className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition cursor-pointer">
+                    <X className="w-5 h-5" />
+                  </button>
+                )}
               </div>
               
-              <div className="flex bg-white/5 p-1 rounded-xl mb-6 overflow-x-auto custom-scrollbar border border-white/5">
+              <div className="flex bg-slate-100 dark:bg-slate-950/70 p-1 rounded-xl mb-6 overflow-x-auto custom-scrollbar border border-slate-200/80 dark:border-slate-800">
                 {['3k', 'TRF', 'VO2_Lab'].map(t => (
-                  <button key={t} onClick={() => setTestType(t as any)} className={`flex-1 py-2 px-2 text-[10px] font-black uppercase tracking-widest rounded-lg transition whitespace-nowrap ${testType === t ? 'bg-emerald-500 text-white shadow-lg shadow-emerald-500/30' : 'text-slate-400 hover:text-white'}`}>
+                  <button
+                    key={t}
+                    type="button"
+                    onClick={() => setTestType(t as any)}
+                    className={`min-h-[40px] flex-1 py-2 px-2 text-[11px] font-bold rounded-lg transition whitespace-nowrap cursor-pointer ${
+                      testType === t
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
                     {t === '3k' ? 'Teste 3km' : t === 'TRF' ? 'TRF (Campo)' : 'Laboratório'}
                   </button>
                 ))}
@@ -381,13 +474,13 @@ const Assessments: React.FC = () => {
               <div className="space-y-4">
                 <div>
                   <label className="pro-label">Data</label>
-                  <input type="date" disabled={isReadOnly || isSavingAssessment} className="pro-input w-full uppercase" value={formDate} onChange={(e) => setFormDate(e.target.value)} />
+                  <input type="date" disabled={isReadOnly || isSavingAssessment} className="pro-input w-full" value={formDate} onChange={(e) => setFormDate(e.target.value)} />
                 </div>
 
                 {testType === '3k' && (
                   <div className="animate-fade-in">
                     <label className="pro-label">Tempo 3km (MM:SS)</label>
-                    <input type="text" placeholder="Ex: 12:30" disabled={isReadOnly || isSavingAssessment} className="pro-input w-full font-black text-xl italic" value={formTime3k} onChange={(e) => { setFormTime3k(e.target.value); if (e.target.value.length >= 4) handleSimulate3k(e.target.value); }} />
+                    <input type="text" placeholder="Ex: 12:30" disabled={isReadOnly || isSavingAssessment} className="pro-input w-full font-black text-xl tabular-nums" value={formTime3k} onChange={(e) => { setFormTime3k(e.target.value); if (e.target.value.length >= 4) handleSimulate3k(e.target.value); }} />
                   </div>
                 )}
 
@@ -395,11 +488,11 @@ const Assessments: React.FC = () => {
                   <div className="space-y-3 animate-fade-in">
                     <div>
                       <label className="pro-label">Distância (km)</label>
-                      <input type="number" disabled={isReadOnly || isSavingAssessment} className="pro-input w-full" value={formTrfDistance === 0 ? '' : formTrfDistance} onFocus={e => e.target.select()} onChange={(e) => setFormTrfDistance(Number(e.target.value))} />
+                      <input type="number" disabled={isReadOnly || isSavingAssessment} className="pro-input w-full tabular-nums" value={formTrfDistance === 0 ? '' : formTrfDistance} onFocus={e => e.target.select()} onChange={(e) => setFormTrfDistance(Number(e.target.value))} />
                     </div>
                     <div>
                       <label className="pro-label">Tempo Total (MM:SS)</label>
-                      <input type="text" placeholder="Ex: 22:15" disabled={isReadOnly || isSavingAssessment} className="pro-input w-full font-black text-xl italic" value={formTrfTime} onChange={(e) => { setFormTrfTime(e.target.value); if (e.target.value.length >= 4) handleSimulateTrf(e.target.value); }} />
+                      <input type="text" placeholder="Ex: 22:15" disabled={isReadOnly || isSavingAssessment} className="pro-input w-full font-black text-xl tabular-nums" value={formTrfTime} onChange={(e) => { setFormTrfTime(e.target.value); if (e.target.value.length >= 4) handleSimulateTrf(e.target.value); }} />
                     </div>
                   </div>
                 )}
@@ -407,41 +500,44 @@ const Assessments: React.FC = () => {
                 {testType === 'VO2_Lab' && (
                   <div className="animate-fade-in">
                     <label className="pro-label">VO2Max (ml/kg/min)</label>
-                    <input type="number" disabled={isReadOnly || isSavingAssessment} className="pro-input w-full font-black text-xl italic" value={formVo2Max === 0 ? '' : formVo2Max} onFocus={e => e.target.select()} onChange={(e) => setFormVo2Max(Number(e.target.value))} />
+                    <input type="number" disabled={isReadOnly || isSavingAssessment} className="pro-input w-full font-black text-xl tabular-nums" value={formVo2Max === 0 ? '' : formVo2Max} onFocus={e => e.target.select()} onChange={(e) => setFormVo2Max(Number(e.target.value))} />
                   </div>
                 )}
 
-                <div className="pt-4 border-t border-white/5">
-                  <h3 className="text-[9px] font-black uppercase text-emerald-400 mb-3 flex items-center gap-1 italic"><Heart className="w-3 h-3" /> Frequência Cardíaca</h3>
+                <div className="pt-4 border-t border-slate-200 dark:border-slate-800">
+                  <h3 className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 mb-3 flex items-center gap-1.5">
+                    <Heart className="w-3.5 h-3.5" /> Frequência Cardíaca
+                  </h3>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="pro-label">Máxima</label>
-                      <input type="number" disabled={isReadOnly || isSavingAssessment} className="pro-input w-full" placeholder="bpm" value={formFcMax === 0 ? '' : formFcMax} onFocus={e => e.target.select()} onChange={(e) => setFormFcMax(e.target.value === '' ? '' : Number(e.target.value))} />
+                      <input type="number" disabled={isReadOnly || isSavingAssessment} className="pro-input w-full tabular-nums" placeholder="bpm" value={formFcMax === 0 ? '' : formFcMax} onFocus={e => e.target.select()} onChange={(e) => setFormFcMax(e.target.value === '' ? '' : Number(e.target.value))} />
                     </div>
                     <div>
                       <label className="pro-label">Limiar (LTHR)</label>
-                      <input type="number" disabled={isReadOnly || isSavingAssessment} className="pro-input w-full" placeholder="bpm" value={formFcThreshold === 0 ? '' : formFcThreshold} onFocus={e => e.target.select()} onChange={(e) => setFormFcThreshold(e.target.value === '' ? '' : Number(e.target.value))} />
+                      <input type="number" disabled={isReadOnly || isSavingAssessment} className="pro-input w-full tabular-nums" placeholder="bpm" value={formFcThreshold === 0 ? '' : formFcThreshold} onFocus={e => e.target.select()} onChange={(e) => setFormFcThreshold(e.target.value === '' ? '' : Number(e.target.value))} />
                     </div>
                   </div>
                 </div>
 
                 {calculatedVo2 && (
-                  <div className="bg-emerald-50 border border-emerald-100 p-4 rounded-2xl text-center animate-fade-in mt-4 shadow-inner">
-                    <p className="text-[10px] text-emerald-600 uppercase font-black tracking-widest">VDOT Calculado</p>
-                    <p className="text-3xl font-black text-emerald-900 italic tracking-tighter">{calculatedVo2}</p>
+                  <div className="bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-500/30 p-4 rounded-2xl text-center animate-fade-in mt-4">
+                    <p className="text-[11px] text-emerald-700 dark:text-emerald-300 font-bold">Índice Aeróbico Calculado</p>
+                    <p className="text-3xl font-black text-emerald-900 dark:text-white tabular-nums tracking-tight mt-0.5">{calculatedVo2}</p>
                   </div>
                 )}
 
                 {!isReadOnly && (
                   <button 
+                    type="button"
                     onClick={handleSaveAssessment} 
                     disabled={!calculatedVo2 || isSavingAssessment} 
-                    className={`w-full text-white py-4 rounded-2xl font-black text-xs uppercase italic tracking-widest shadow-xl transition flex justify-center items-center gap-2 disabled:opacity-30 ${editingId ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-emerald-600 hover:bg-emerald-700'}`}
+                    className="min-h-[48px] w-full text-white py-3.5 rounded-2xl font-bold text-xs shadow-sm transition flex justify-center items-center gap-2 disabled:opacity-30 bg-emerald-600 hover:bg-emerald-700 cursor-pointer"
                   >
                     {isSavingAssessment ? (
                       <><Loader2 className="w-4 h-4 animate-spin" /> Salvando...</>
                     ) : (
-                      <><Save className="w-4 h-4"/> {editingId ? 'Atualizar' : 'Salvar Registro'}</>
+                      <><Save className="w-4 h-4"/> {editingId ? 'Atualizar Registro' : 'Salvar Registro'}</>
                     )}
                   </button>
                 )}
@@ -449,28 +545,32 @@ const Assessments: React.FC = () => {
             </div>
           </div>
 
-          <div className="lg:col-span-2 space-y-6">
-            <div className="bg-white border border-slate-100 rounded-3xl shadow-sm overflow-hidden flex flex-col">
-              <div className="p-6 border-b border-slate-50 flex justify-between items-center flex-wrap gap-4">
-                <h2 className="font-black text-slate-900 uppercase italic tracking-tighter flex items-center gap-3 text-xl">
-                  <Activity className="text-emerald-600 w-6 h-6" /> 
+          <div className="lg:col-span-2 space-y-6 min-w-0">
+            <div className="bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-sm overflow-hidden flex flex-col">
+              <div className="p-5 sm:p-6 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center flex-wrap gap-4">
+                <h2 className="font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-2.5 text-lg sm:text-xl">
+                  <Activity className="text-emerald-500 w-5 h-5" /> 
                   Zonas de Treinamento
                 </h2>
                 
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                    {isEditingZones ? (
                      <>
-                        <button onClick={handleRecalculateZones} title="Sincronizar com VDOT atual" className="px-4 py-2 bg-emerald-50 text-emerald-600 rounded-xl font-black text-[10px] uppercase italic flex items-center gap-2 hover:bg-emerald-100 transition shadow-sm border border-emerald-100">
-                          <RefreshCw className="w-3 h-3" /> Recalcular VDOT
+                        <button type="button" onClick={handleRecalculateZones} title="Sincronizar com Índice Aeróbico atual" className="min-h-[44px] px-4 py-2 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 rounded-xl font-bold text-xs flex items-center gap-2 hover:bg-emerald-100 dark:hover:bg-emerald-500/25 transition border border-emerald-200 dark:border-emerald-500/30 cursor-pointer">
+                          <RefreshCw className="w-3.5 h-3.5" /> Recalcular
                         </button>
-                        <button onClick={handleResetZones} className="px-4 py-2 bg-slate-100 text-slate-500 rounded-xl font-black text-[10px] uppercase italic hover:bg-slate-200 transition">Padrão</button>
-                        <button onClick={() => setIsEditingZones(false)} className="px-4 py-2 bg-slate-100 text-slate-500 rounded-xl font-black text-[10px] uppercase italic hover:bg-slate-200 transition">Cancelar</button>
-                        <button onClick={handleSaveZones} disabled={isSavingZones} className="px-6 py-2 bg-emerald-600 text-white rounded-xl font-black text-[10px] uppercase italic shadow-lg flex items-center gap-2 hover:bg-emerald-700 transition">
-                          {isSavingZones ? <RefreshCw className="w-3 h-3 animate-spin" /> : <Save className="w-3 h-3" />} Salvar Zonas
+                        <button type="button" onClick={handleResetZones} className="min-h-[44px] px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-xs hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer">Padrão</button>
+                        <button type="button" onClick={() => setIsEditingZones(false)} className="min-h-[44px] px-4 py-2 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 rounded-xl font-bold text-xs hover:bg-slate-200 dark:hover:bg-slate-700 transition cursor-pointer">Cancelar</button>
+                        <button type="button" onClick={handleSaveZones} disabled={isSavingZones} className="min-h-[44px] px-5 py-2 bg-emerald-600 text-white rounded-xl font-bold text-xs shadow-sm flex items-center gap-2 hover:bg-emerald-700 transition cursor-pointer">
+                          {isSavingZones ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />} Salvar Zonas
                         </button>
                      </>
                    ) : (
-                     !isReadOnly && <button onClick={handleStartZoneEdit} className="px-6 py-2 bg-slate-900 text-white rounded-xl font-black text-[10px] uppercase italic shadow-lg hover:bg-black transition">Editar Zonas</button>
+                     !isReadOnly && (
+                       <button type="button" onClick={handleStartZoneEdit} className="min-h-[44px] px-5 py-2 bg-slate-900 dark:bg-emerald-600 text-white rounded-xl font-bold text-xs shadow-sm hover:bg-black dark:hover:bg-emerald-700 transition cursor-pointer">
+                         Editar Zonas
+                       </button>
+                     )
                    )}
                 </div>
               </div>
@@ -478,61 +578,63 @@ const Assessments: React.FC = () => {
               <div className="overflow-x-auto custom-scrollbar">
                 <table className="w-full text-left">
                   <thead>
-                    <tr className="text-[10px] font-black text-slate-400 uppercase tracking-widest bg-slate-50/50">
+                    <tr className="text-[11px] font-bold text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-950/60 border-b border-slate-100 dark:border-slate-800">
                       <th className="p-4">Zona</th>
-                      {!isEditingZones && <th className="p-4">Sigla / Fisiologia</th>}
+                      {!isEditingZones && <th className="p-4">Finalidade</th>}
                       <th className="p-4 text-center">Ritmo (Meta)</th>
                       <th className="p-4 text-center">FC (BPM)</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-50">
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {(isEditingZones ? editablePaces : paces).map((p, idx) => (
-                      <tr key={p.zone} className="hover:bg-slate-50/30 transition">
+                      <tr key={p.zone} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition">
                         <td className="p-4">
-                          <div className={`w-12 h-12 flex items-center justify-center rounded-2xl font-black text-lg border-2
-                            ${p.zone === 'Z1' ? 'bg-emerald-50 text-emerald-600 border-emerald-100' : 
-                              p.zone === 'Z2' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
-                              p.zone === 'Z3' ? 'bg-amber-50 text-amber-700 border-amber-200' :
-                              p.zone === 'Z4' ? 'bg-red-50 text-red-700 border-red-200' :
-                              'bg-purple-50 text-purple-700 border-purple-200'}`}>
+                          <div className={`w-11 h-11 flex items-center justify-center rounded-2xl font-black text-base border
+                            ${p.zone === 'Z1' ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30' : 
+                              p.zone === 'Z2' ? 'bg-sky-50 dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-500/30' :
+                              p.zone === 'Z3' ? 'bg-amber-50 dark:bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-500/30' :
+                              p.zone === 'Z4' ? 'bg-rose-50 dark:bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-500/30' :
+                              'bg-purple-50 dark:bg-purple-500/15 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-500/30'}`}>
                             {p.zone}
                           </div>
                         </td>
                         {!isEditingZones && (
                           <td className="p-4">
-                            <div className="font-black text-slate-900 text-[11px] uppercase italic tracking-tight">{p.name}</div>
-                            <div className="text-[9px] text-slate-400 font-medium italic">{p.description}</div>
+                            <div className="font-bold text-slate-900 dark:text-white text-xs">{p.name}</div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{p.description}</div>
                           </td>
                         )}
                         <td className="p-4 text-center">
                           {isEditingZones ? (
                             <div className="flex items-center gap-1 justify-center">
                               <input 
-                                className="w-16 p-1 border border-slate-200 rounded text-xs font-bold text-center bg-slate-50 outline-none focus:ring-1 focus:ring-emerald-500"
+                                className="w-16 p-2 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-center bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-emerald-500 tabular-nums"
                                 value={p.minPace}
                                 onChange={(e) => handleZoneChange(idx, 'minPace', e.target.value)}
                               />
                               <span className="text-slate-400">-</span>
                               <input 
-                                className="w-16 p-1 border border-slate-200 rounded text-xs font-bold text-center bg-slate-50 outline-none focus:ring-1 focus:ring-emerald-500"
+                                className="w-16 p-2 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-center bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-emerald-500 tabular-nums"
                                 value={p.maxPace}
                                 onChange={(e) => handleZoneChange(idx, 'maxPace', e.target.value)}
                               />
                             </div>
                           ) : (
-                            <span className="font-black text-slate-800 text-lg tracking-tighter italic">{p.minPace} - {p.maxPace}</span>
+                            <span className="font-black text-slate-900 dark:text-white text-base sm:text-lg tabular-nums tracking-tight whitespace-nowrap">
+                              {p.minPace} – {p.maxPace}
+                            </span>
                           )}
                         </td>
                         <td className="p-4 text-center">
                           {isEditingZones ? (
                             <input 
-                              className="w-full p-1 border border-slate-200 rounded text-xs font-bold text-center bg-slate-50 outline-none focus:ring-1 focus:ring-emerald-500"
+                              className="w-full p-2 border border-slate-200 dark:border-slate-700 rounded-lg text-xs font-bold text-center bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-white outline-none focus:ring-1 focus:ring-emerald-500 tabular-nums"
                               value={p.heartRateRange}
                               onChange={(e) => handleZoneChange(idx, 'heartRateRange', e.target.value)}
                             />
                           ) : (
-                            <span className="inline-flex items-center gap-1 bg-red-50 text-red-700 px-3 py-1 rounded-full text-[10px] font-black italic shadow-sm border border-red-100">
-                              <Heart className="w-3 h-3" /> {p.heartRateRange && p.heartRateRange !== '---' ? p.heartRateRange : 'Definir FC'}
+                            <span className="inline-flex items-center gap-1.5 text-rose-600 dark:text-rose-400 text-xs font-bold tabular-nums whitespace-nowrap">
+                              <Heart className="w-3.5 h-3.5" /> {p.heartRateRange && p.heartRateRange !== '---' ? p.heartRateRange : 'Definir FC'}
                             </span>
                           )}
                         </td>
@@ -545,28 +647,30 @@ const Assessments: React.FC = () => {
 
             {/* Tabela de Velocidades Parciais por Intensidade */}
             {activeAthlete && (
-              <div className="bg-white border border-slate-100 rounded-3xl shadow-sm overflow-hidden p-6 space-y-6 shadow-xl shadow-slate-200/40">
-                <div className="flex justify-between items-center flex-wrap gap-4 border-b border-slate-50 pb-4">
+              <div className="bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-sm overflow-hidden p-5 sm:p-6 space-y-5">
+                <div className="flex justify-between items-center flex-wrap gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
                   <div>
-                    <h2 className="font-black text-slate-900 uppercase italic tracking-tighter flex items-center gap-3 text-xl">
-                      ⏱️ Tabela de Velocidades Parciais (Intensidade de Tiros)
+                    <h2 className="font-black text-slate-900 dark:text-white tracking-tight text-lg sm:text-xl">
+                      Tabela de Velocidades Parciais (Intensidade de Tiros)
                     </h2>
-                    <p className="text-[11px] text-slate-400 font-medium italic mt-0.5">
-                      Tempos de passagem e velocidade recomendada baseados na Velocidade Máxima Aeróbica (VMA) e percentuais de intensidade.
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Tempos de passagem e velocidade recomendada baseados na Velocidade Máxima Aeróbica (VMA).
                     </p>
                   </div>
-                  <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-xl overflow-x-auto max-w-full">
+                  <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-950/70 p-1 rounded-xl overflow-x-auto max-w-full border border-slate-200/70 dark:border-slate-800">
                     <button 
+                      type="button"
                       onClick={() => setVParcialDist('all')} 
-                      className={`px-3 py-1.5 rounded-lg text-[9px] font-black uppercase italic tracking-wider transition ${vParcialDist === 'all' ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                      className={`min-h-[36px] px-3 py-1.5 rounded-lg text-[11px] font-bold transition whitespace-nowrap cursor-pointer ${vParcialDist === 'all' ? 'bg-slate-900 dark:bg-emerald-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}
                     >
-                      Ver Todas
+                      Todas
                     </button>
                     {['100m', '200m', '300m', '400m', '500m', '600m', '800m', '1000m'].map(dist => (
                       <button 
                         key={dist}
+                        type="button"
                         onClick={() => setVParcialDist(dist)} 
-                        className={`px-3 py-1.5 rounded-lg text-[9px] font-black uppercase italic tracking-wider transition ${vParcialDist === dist ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}
+                        className={`min-h-[36px] px-3 py-1.5 rounded-lg text-[11px] font-bold transition whitespace-nowrap cursor-pointer tabular-nums ${vParcialDist === dist ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'}`}
                       >
                         {dist}
                       </button>
@@ -574,47 +678,47 @@ const Assessments: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="space-y-6">
+                <div className="space-y-4">
                   {calculateVelocidadesParciais(calculatedVo2 || activeAthlete.metrics.vdot || 30)
                     .filter(distData => vParcialDist === 'all' || distData.distanceName === vParcialDist)
                     .map((distData) => (
-                      <div key={distData.distanceName} className="border border-slate-100 rounded-2xl p-4 bg-slate-50/20 shadow-xs hover:border-emerald-200 transition-all">
-                        <div className="flex items-center justify-between flex-wrap gap-2 mb-4">
-                          <span className="bg-emerald-600 text-white text-xs font-black px-4 py-1.5 rounded-xl uppercase tracking-widest italic shadow-sm">
+                      <div key={distData.distanceName} className="border border-slate-200 dark:border-slate-800 rounded-2xl p-4 bg-slate-50/70 dark:bg-slate-950/60 transition-colors">
+                        <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
+                          <span className="bg-emerald-600 text-white text-xs font-black px-3.5 py-1 rounded-lg tabular-nums">
                             {distData.distanceName}
                           </span>
-                          <span className="text-[9px] font-black uppercase tracking-widest text-slate-400 italic">Passagens por Intensidade (% vVO2max)</span>
+                          <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Passagens por Intensidade (% vVO2max)</span>
                         </div>
 
                         <div className="overflow-x-auto custom-scrollbar">
                           <table className="w-full text-center border-collapse min-w-[620px] table-fixed">
                             <thead>
-                              <tr className="border-b border-slate-100 pb-2">
-                                <th className="pb-2 text-left text-[10px] font-black text-slate-400 uppercase tracking-widest italic w-[80px] min-w-[80px]">Dados</th>
+                              <tr className="border-b border-slate-200 dark:border-slate-800">
+                                <th className="pb-2 text-left text-[11px] font-bold text-slate-500 dark:text-slate-400 w-[88px] min-w-[88px]">Dados</th>
                                 {distData.intensities.map(item => (
-                                  <th key={item.percentage} className="pb-2 text-center text-[10px] font-black text-slate-800 uppercase tracking-widest bg-slate-100/50 rounded-lg py-1.5 px-0.5 min-w-[75px] w-[75px]">
+                                  <th key={item.percentage} className="pb-2 text-center text-[11px] font-bold text-slate-700 dark:text-slate-200 bg-slate-100/80 dark:bg-slate-900 rounded-lg py-1.5 px-0.5 min-w-[75px] w-[75px] tabular-nums">
                                     {item.percentage}
                                   </th>
                                 ))}
                               </tr>
                             </thead>
                             <tbody>
-                              <tr className="hover:bg-slate-50/50 transition">
-                                <td className="py-2.5 text-left font-bold text-[10px] text-slate-400 uppercase tracking-wider">
-                                  ⏱️ Tempo
+                              <tr className="hover:bg-slate-100/60 dark:hover:bg-slate-800/40 transition">
+                                <td className="py-2.5 text-left font-bold text-[11px] text-slate-500 dark:text-slate-400">
+                                  Tempo
                                 </td>
                                 {distData.intensities.map(item => (
-                                  <td key={item.percentage} className="py-2.5 px-0.5 text-center text-slate-950 font-black text-[12px] italic tracking-tight whitespace-nowrap">
+                                  <td key={item.percentage} className="py-2.5 px-0.5 text-center text-slate-900 dark:text-white font-black text-xs tabular-nums whitespace-nowrap">
                                     {item.timeStr}
                                   </td>
                                 ))}
                               </tr>
-                              <tr className="border-t border-slate-100/50 hover:bg-slate-50/50 transition">
-                                <td className="py-2.5 text-left font-bold text-[10px] text-slate-400 uppercase tracking-wider">
-                                  ⚡ Velocidade
+                              <tr className="border-t border-slate-200/70 dark:border-slate-800 hover:bg-slate-100/60 dark:hover:bg-slate-800/40 transition">
+                                <td className="py-2.5 text-left font-bold text-[11px] text-slate-500 dark:text-slate-400">
+                                  Velocidade
                                 </td>
                                 {distData.intensities.map(item => (
-                                  <td key={item.percentage} className="py-2.5 px-0.5 text-center text-slate-600 font-bold text-[10px] whitespace-nowrap">
+                                  <td key={item.percentage} className="py-2.5 px-0.5 text-center text-slate-600 dark:text-slate-300 font-semibold text-[11px] tabular-nums whitespace-nowrap">
                                     {item.speedKmh}
                                   </td>
                                 ))}
@@ -628,44 +732,41 @@ const Assessments: React.FC = () => {
               </div>
             )}
 
-            {/* Tabela de Tiros Progressivos - Jack Daniels */}
+            {/* Tabela de Tiros Progressivos */}
             {activeAthlete && (
-              <div className="bg-white border border-slate-100 rounded-3xl shadow-sm overflow-hidden p-6 space-y-6 shadow-xl shadow-slate-200/40">
-                <div className="flex justify-between items-center flex-wrap gap-4 border-b border-slate-50 pb-4">
+              <div className="bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-sm overflow-hidden p-5 sm:p-6 space-y-5">
+                <div className="flex justify-between items-center flex-wrap gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
                   <div>
-                    <h2 className="font-black text-slate-900 uppercase italic tracking-tighter flex items-center gap-3 text-xl">
-                      👟 Tabela de Ritmos para Tiros (Fórmula Jack Daniels)
+                    <h2 className="font-black text-slate-900 dark:text-white tracking-tight text-lg sm:text-xl">
+                      Tabela de Ritmos para Tiros
                     </h2>
-                    <p className="text-[11px] text-slate-400 font-medium italic mt-0.5">
-                      Tempos de passagem e velocidade recomendada para tiros de intensidade mapeados por nível fisiológico.
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Tempos de passagem e velocidade recomendada para tiros de intensidade mapeados pelo seu nível atual.
                     </p>
                   </div>
-                  <span className="bg-emerald-500 text-white text-[8px] font-black px-3 py-1 rounded-lg uppercase tracking-widest italic shadow-sm">
-                    Daniels VDOT
-                  </span>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                   {/* Repetições (Z5 - Velocidade) */}
-                  <div className="border border-purple-100 rounded-2xl p-4 bg-purple-50/5">
-                    <h3 className="text-xs font-black text-purple-700 bg-purple-100/50 px-3 py-1.5 rounded-lg inline-block uppercase italic mb-3">
-                      ⚡ Tiros de Repetição (Z5 - Velocidade / R-Pace)
+                  <div className="border border-purple-200 dark:border-purple-500/25 rounded-2xl p-4 bg-purple-50/40 dark:bg-purple-950/20">
+                    <h3 className="text-xs font-black text-purple-700 dark:text-purple-300 mb-3">
+                      Tiros de Repetição (Z5 · Velocidade)
                     </h3>
                     <div className="overflow-x-auto custom-scrollbar">
                       <table className="w-full text-left text-xs">
                         <thead>
-                          <tr className="border-b border-purple-100/50 text-[10px] font-black text-slate-400 uppercase tracking-widest italic">
+                          <tr className="border-b border-purple-200/70 dark:border-purple-500/20 text-[11px] font-bold text-slate-500 dark:text-slate-400">
                             <th className="pb-2">Distância</th>
                             <th className="pb-2 text-center">Tempo Alvo</th>
-                            <th className="pb-2 text-right">Velocidade Média</th>
+                            <th className="pb-2 text-right">Velocidade</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-purple-100/30">
+                        <tbody className="divide-y divide-purple-200/50 dark:divide-purple-500/15">
                           {calculateDanielsSprintsByPaces(paces, calculatedVo2 || activeAthlete.metrics.vdot || 30).map((s) => (
-                            <tr key={s.distanceName} className="font-semibold text-slate-700 hover:bg-purple-50/20 transition-colors">
-                              <td className="py-2.5 font-black italic text-slate-900">{s.distanceName}</td>
-                              <td className="py-2.5 text-center text-purple-700 font-black text-[14px] italic">{s.repTime}</td>
-                              <td className="py-2.5 text-right text-slate-500 font-bold text-[10px]">{s.repSpeed} <span className="text-[8px] font-medium italic text-slate-400">({s.repPace})</span></td>
+                            <tr key={s.distanceName} className="font-semibold text-slate-700 dark:text-slate-200">
+                              <td className="py-2.5 font-black text-slate-900 dark:text-white tabular-nums">{s.distanceName}</td>
+                              <td className="py-2.5 text-center text-purple-700 dark:text-purple-300 font-black text-sm tabular-nums">{s.repTime}</td>
+                              <td className="py-2.5 text-right text-slate-600 dark:text-slate-300 font-bold text-[11px] tabular-nums">{s.repSpeed} <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">({s.repPace})</span></td>
                             </tr>
                           ))}
                         </tbody>
@@ -674,25 +775,25 @@ const Assessments: React.FC = () => {
                   </div>
 
                   {/* Intervalados (Z4 - Intervalos) */}
-                  <div className="border border-red-100 rounded-2xl p-4 bg-red-50/5">
-                    <h3 className="text-xs font-black text-red-700 bg-red-100/50 px-3 py-1.5 rounded-lg inline-block uppercase italic mb-3">
-                      🏃‍♂️ Tiros Intervalados (Z4 - Intervalos / I-Pace)
+                  <div className="border border-rose-200 dark:border-rose-500/25 rounded-2xl p-4 bg-rose-50/40 dark:bg-rose-950/20">
+                    <h3 className="text-xs font-black text-rose-700 dark:text-rose-300 mb-3">
+                      Tiros Intervalados (Z4 · Limiar VO2)
                     </h3>
                     <div className="overflow-x-auto custom-scrollbar">
                       <table className="w-full text-left text-xs">
                         <thead>
-                          <tr className="border-b border-red-100/50 text-[10px] font-black text-slate-400 uppercase tracking-widest italic">
+                          <tr className="border-b border-rose-200/70 dark:border-rose-500/20 text-[11px] font-bold text-slate-500 dark:text-slate-400">
                             <th className="pb-2">Distância</th>
                             <th className="pb-2 text-center">Tempo Alvo</th>
-                            <th className="pb-2 text-right">Velocidade Média</th>
+                            <th className="pb-2 text-right">Velocidade</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-red-100/30">
+                        <tbody className="divide-y divide-rose-200/50 dark:divide-rose-500/15">
                           {calculateDanielsSprintsByPaces(paces, calculatedVo2 || activeAthlete.metrics.vdot || 30).map((s) => (
-                            <tr key={s.distanceName} className="font-semibold text-slate-700 hover:bg-red-50/20 transition-colors">
-                              <td className="py-2.5 font-black italic text-slate-900">{s.distanceName}</td>
-                              <td className="py-2.5 text-center text-red-600 font-black text-[14px] italic">{s.intTime}</td>
-                              <td className="py-2.5 text-right text-slate-500 font-bold text-[10px]">{s.intSpeed} <span className="text-[8px] font-medium italic text-slate-400">({s.intPace})</span></td>
+                            <tr key={s.distanceName} className="font-semibold text-slate-700 dark:text-slate-200">
+                              <td className="py-2.5 font-black text-slate-900 dark:text-white tabular-nums">{s.distanceName}</td>
+                              <td className="py-2.5 text-center text-rose-600 dark:text-rose-400 font-black text-sm tabular-nums">{s.intTime}</td>
+                              <td className="py-2.5 text-right text-slate-600 dark:text-slate-300 font-bold text-[11px] tabular-nums">{s.intSpeed} <span className="text-[10px] font-medium text-slate-500 dark:text-slate-400">({s.intPace})</span></td>
                             </tr>
                           ))}
                         </tbody>
@@ -705,57 +806,55 @@ const Assessments: React.FC = () => {
 
             {/* Projeções de Corrida & Análise de Desempenho por Distância */}
             {activeAthlete && (
-              <div className="bg-white border border-slate-100 rounded-3xl shadow-sm overflow-hidden p-6 space-y-6 shadow-xl shadow-slate-200/40">
-                <div className="flex justify-between items-center flex-wrap gap-4 border-b border-slate-50 pb-4">
+              <div className="bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-sm overflow-hidden p-5 sm:p-6 space-y-5">
+                <div className="flex justify-between items-center flex-wrap gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
                   <div>
-                    <h2 className="font-black text-slate-900 uppercase italic tracking-tighter flex items-center gap-3 text-xl">
-                      <TrendingUp className="text-emerald-600 w-6 h-6" /> 
+                    <h2 className="font-black text-slate-900 dark:text-white tracking-tight flex items-center gap-2.5 text-lg sm:text-xl">
+                      <TrendingUp className="text-emerald-500 w-5 h-5" /> 
                       Projeções & Desempenho por Distância
                     </h2>
-                    <p className="text-[11px] text-slate-400 font-medium italic mt-0.5">
-                      Estimativas baseadas no VDOT de {calculatedVo2 || activeAthlete.metrics.vdot || 30}.
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      Estimativas baseadas no Índice de Corrida de {calculatedVo2 || activeAthlete.metrics.vdot || 30}.
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[10px] font-black text-slate-405 uppercase tracking-widest bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-200/50 italic text-slate-500">
-                      VDOT: {calculatedVo2 || activeAthlete.metrics.vdot || 30}
-                    </span>
-                  </div>
+                  <span className="text-xs font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
+                    Índice: {calculatedVo2 || activeAthlete.metrics.vdot || 30}
+                  </span>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   {racePredictions.map((pred) => (
-                    <div key={pred.distanceName} className="bg-slate-50 border border-slate-100 p-5 rounded-2xl hover:border-emerald-300 hover:shadow-md transition-all space-y-4">
-                      <div className="flex justify-between items-center">
+                    <div key={pred.distanceName} className="bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 p-5 rounded-2xl hover:border-emerald-500/40 transition-all space-y-4">
+                      <div className="flex justify-between items-center gap-2">
                         <div className="flex items-center gap-2">
-                          <div className="bg-emerald-50 text-emerald-600 p-2 rounded-xl border border-emerald-100">
+                          <div className="bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 p-2 rounded-xl">
                             <Medal className="w-4 h-4" />
                           </div>
-                          <span className="font-black text-slate-800 text-sm">{pred.distanceName}</span>
+                          <span className="font-black text-slate-900 dark:text-white text-sm">{pred.distanceName}</span>
                         </div>
-                        <span className={`text-[9px] font-black uppercase px-2 py-0.5 rounded-md border italic ${pred.levelColor}`}>
+                        <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
                           {pred.level}
                         </span>
                       </div>
 
                       <div className="space-y-1">
-                        <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest">Tempo Projetado</p>
-                        <p className="text-2xl font-black text-slate-900 italic tracking-tighter">{pred.estimatedTime}</p>
+                        <p className="text-[11px] font-bold text-slate-500 dark:text-slate-400">Tempo Projetado</p>
+                        <p className="text-2xl font-black text-slate-900 dark:text-white tabular-nums tracking-tight">{pred.estimatedTime}</p>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-4 pt-3 border-t border-slate-200/60 text-xs font-bold text-slate-600">
+                      <div className="grid grid-cols-2 gap-4 pt-3 border-t border-slate-200 dark:border-slate-800 text-xs font-bold">
                         <div>
-                          <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-0.5">Ritmo Alvo</p>
-                          <p className="text-slate-800 font-extrabold italic">{pred.pace}</p>
+                          <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">Ritmo Alvo</p>
+                          <p className="text-slate-900 dark:text-white font-extrabold tabular-nums">{pred.pace}</p>
                         </div>
                         <div>
-                          <p className="text-[9px] font-black text-slate-400 uppercase tracking-widest mb-0.5">Velocidade</p>
-                          <p className="text-slate-800 font-extrabold italic">{pred.speedKmh}</p>
+                          <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">Velocidade</p>
+                          <p className="text-slate-900 dark:text-white font-extrabold tabular-nums">{pred.speedKmh}</p>
                         </div>
                       </div>
 
-                      <div className="bg-white p-3 rounded-xl border border-slate-100 text-[10px] text-slate-500 font-medium italic mt-2 leading-relaxed">
-                        💡 {pred.tip}
+                      <div className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                        {pred.tip}
                       </div>
                     </div>
                   ))}
@@ -763,32 +862,36 @@ const Assessments: React.FC = () => {
               </div>
             )}
 
-            <div className="bg-white border border-slate-100 rounded-3xl shadow-sm overflow-hidden shadow-xl shadow-slate-200/40">
-                <div className="p-4 border-b border-slate-50 bg-slate-50 font-black text-slate-400 uppercase text-[10px] tracking-widest flex items-center gap-2 italic">
+            <div className="bg-white dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-sm overflow-hidden">
+                <div className="p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 font-bold text-slate-600 dark:text-slate-300 text-xs flex items-center gap-2">
                    <History className="w-4 h-4 text-emerald-500" /> Histórico de Evolução
                 </div>
-                <div className="max-h-64 overflow-y-auto custom-scrollbar">
+                <div className="max-h-72 overflow-y-auto custom-scrollbar">
                     <table className="w-full text-xs text-left">
-                       <tbody className="divide-y divide-slate-50">
+                       <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                          {(activeAthlete.assessmentHistory || []).map((assessment) => (
-                           <tr key={assessment.id} className="hover:bg-slate-50/50 transition-colors group">
-                             <td className="p-4 text-slate-500 font-bold">{new Date(assessment.date).toLocaleDateString('pt-BR')}</td>
-                             <td className="p-4 font-black uppercase text-emerald-600 italic tracking-tighter">{assessment.type}</td>
-                             <td className="p-4 font-black text-slate-700 italic tracking-tight">{assessment.resultValue}</td>
-                             <td className="p-4 font-black text-slate-900 text-lg tracking-tighter italic">{assessment.calculatedVdot}</td>
+                           <tr key={assessment.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                             <td className="p-4 text-slate-600 dark:text-slate-300 font-semibold tabular-nums">{new Date(assessment.date).toLocaleDateString('pt-BR')}</td>
+                             <td className="p-4 font-bold text-emerald-600 dark:text-emerald-400">{assessment.type === '3k' ? 'Teste 3km' : assessment.type}</td>
+                             <td className="p-4 font-bold text-slate-800 dark:text-slate-200 tabular-nums">{assessment.resultValue}</td>
+                             <td className="p-4 font-black text-slate-900 dark:text-white text-base tabular-nums">{assessment.calculatedVdot}</td>
                              {!isReadOnly && (
-                               <td className="p-4 flex justify-end gap-3 transition-opacity">
+                               <td className="p-4 flex justify-end gap-2">
                                   <button 
+                                    type="button"
                                     onClick={() => handleEditHistory(assessment)} 
-                                    className="p-3 bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 transition-all shadow-lg border border-emerald-500" 
+                                    className="min-h-[44px] min-w-[44px] flex items-center justify-center bg-emerald-600 text-white rounded-xl hover:bg-emerald-700 transition-colors cursor-pointer" 
                                     title="Editar Avaliação"
+                                    aria-label="Editar Avaliação"
                                   >
                                     <Edit2 className="w-4 h-4" />
                                   </button>
                                   <button 
+                                    type="button"
                                     onClick={(e) => confirmDelete(e, assessment.id)} 
-                                    className="p-3 bg-red-600 text-white rounded-xl hover:bg-red-700 transition-all shadow-lg border border-red-500" 
+                                    className="min-h-[44px] min-w-[44px] flex items-center justify-center bg-red-600 text-white rounded-xl hover:bg-red-700 transition-colors cursor-pointer" 
                                     title="Excluir Avaliação"
+                                    aria-label="Excluir Avaliação"
                                   >
                                     <Trash2 className="w-4 h-4" />
                                   </button>
@@ -799,7 +902,7 @@ const Assessments: React.FC = () => {
                        </tbody>
                      </table>
                      {(activeAthlete.assessmentHistory || []).length === 0 && (
-                       <div className="py-10 text-center text-slate-300 font-black uppercase text-[10px] tracking-widest italic">Sem histórico de testes.</div>
+                       <div className="py-10 text-center text-slate-500 dark:text-slate-400 font-semibold text-xs">Sem histórico de testes registrados.</div>
                      )}
                 </div>
             </div>

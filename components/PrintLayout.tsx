@@ -91,7 +91,7 @@ export const PrintLayout: React.FC<PrintLayoutProps> = ({ athlete, plan, paces, 
          </div>
          <div className="col-span-4 flex items-center justify-center gap-8 px-4">
             <div className="text-center">
-              <p className="text-[8px] uppercase font-black text-emerald-400 mb-1 tracking-[0.2em] opacity-80">VDOT Alvo</p>
+              <p className="text-[8px] uppercase font-black text-emerald-400 mb-1 tracking-[0.2em] opacity-80">Índice Aeróbico</p>
               <p className="font-black text-4xl leading-none italic text-emerald-400 tracking-tighter">{athlete.metrics.vdot}</p>
             </div>
             <div className="h-12 w-[1px] bg-white/10"></div>
@@ -245,11 +245,11 @@ export const PrintLayout: React.FC<PrintLayoutProps> = ({ athlete, plan, paces, 
               👟 TABELA DE TIROS PROGRESSIVOS
             </h3>
             <p className="text-[9px] text-slate-400 font-bold uppercase italic">
-              Tempos de passagem e velocidade média exata mapeados por nível fisiológico (VDOT: {athlete.metrics.vdot})
+              Tempos de passagem e velocidade média exata mapeados por nível atual (Índice: {athlete.metrics.vdot})
             </p>
           </div>
           <span className="bg-emerald-500 text-white text-[8px] font-black px-3 py-1 rounded-full uppercase tracking-widest italic">
-            Jack Daniels VDOT
+            Ritmos por Nível
           </span>
         </div>
 

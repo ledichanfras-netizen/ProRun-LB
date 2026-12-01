@@ -30,7 +30,7 @@ const steps = [
   },
   {
     title: "O Propósito: Ciência e Resultados",
-    description: "Nossa metodologia foca em periodização estratégica. Cada treino tem um objetivo claro: evoluir seu VDOT, controlar sua carga e garantir que você chegue na prova na sua melhor forma.",
+    description: "Nossa metodologia foca em periodização estratégica. Cada treino tem um objetivo claro: evoluir seu Índice de Corrida, controlar sua carga e garantir que você chegue na prova na sua melhor forma.",
     icon: <Activity className="w-12 h-12 text-emerald-500" />,
     image: "https://images.unsplash.com/photo-1476480862126-209bfaa8edc8?auto=format&fit=crop&q=80&w=800",
     color: "from-emerald-500/20 to-blue-500/20"

@@ -1241,7 +1241,7 @@ const Periodization: React.FC = () => {
                   Atleta em Foco
                 </span>
                 <span className="text-xs text-slate-400 font-bold">
-                  {activeAthlete.experience} • VDOT {activeAthlete.metrics?.vdot || '--'}
+                  {activeAthlete.experience} • Índice {activeAthlete.metrics?.vdot || '--'}
                 </span>
               </div>
               <h2 className="text-xl md:text-2xl font-black text-white uppercase italic tracking-tight mt-1 flex items-center gap-2">

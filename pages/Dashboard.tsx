@@ -1,71 +1,97 @@
-import {BillingExpiryCard} from '../components/BillingExpiryCard';
-import {WeeklyVolumeChart} from '../components/WeeklyVolumeChart';
+import { BillingExpiryCard } from '../components/BillingExpiryCard';
+import { WeeklyVolumeChart } from '../components/WeeklyVolumeChart';
 import { CoachOverview } from '../components/CoachOverview';
-import { getTrainingActivities } from '../utils/trainingActivities';
+import { MonthlyReportModal } from '../components/MonthlyReportModal';
+import { activityDistance, getTrainingActivities, weekStart } from '../utils/trainingActivities';
 import { getTodayDateString } from '../utils/time';
-import {MenstrualReadinessSummary} from '../components/MenstrualReadiness';
+import { MenstrualReadinessSummary } from '../components/MenstrualReadiness';
+import { selectPortalSchedule } from '../utils/portalSchedule';
+import {
+  computeConsistencyGoals,
+  computeRunnerPassportStats,
+  computeUnifiedReadiness,
+  computeZoneAdherence,
+  formatGoalRemainingLabel,
+  formatHoursMinutes,
+  formatPaceMinPerKm,
+  formatShortDateBr,
+} from '../utils/athleteInsights';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useApp } from '../contexts/AppContext';
-import { 
-  Trophy, 
-  Activity, 
-  Calendar, 
-  TrendingUp, 
+import {
+  Trophy,
+  Activity,
+  Calendar,
+  TrendingUp,
   Clock,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
   Target,
-  User as UserIcon,
   MessageSquare,
   CheckCircle,
   Zap,
   AlertTriangle,
   Info,
-  TrendingDown,
-  Activity as ActivityIcon,
-  TrendingUp as TrendingIcon,
-  Battery,
   BatteryCharging,
   Droplets,
   Heart,
-  BellRing,
   ShieldCheck,
   Flame,
   Moon,
   Brain,
   Smile,
-  Sparkles,
-  Sliders,
-  ArrowUpRight,
-  Check
+  FileBarChart2,
+  Gauge,
+  Play,
+  ClipboardCheck,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AIPerformanceHub } from '../components/AIPerformanceHub';
-import { getAppNow } from '../utils/time';
-import { 
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
+import {
+  XAxis,
+  YAxis,
+  CartesianGrid,
   Tooltip,
   ResponsiveContainer,
   AreaChart,
   Area,
   Line,
   Legend,
-  ReferenceLine
+  ReferenceLine,
 } from 'recharts';
-import { calculateATL_CTL_TSB } from '../utils/stressModel';
+import { calculateATL_CTL_TSB, parseWorkoutDurationToMinutes } from '../utils/stressModel';
 
 export default function Dashboard() {
-  const { userRole, athletes, selectedAthleteId, setSelectedAthleteId, athletePlans, getAthleteMetrics, runAIAnalysis, theme, planLoadError } = useApp();
+  const {
+    userRole,
+    athletes,
+    selectedAthleteId,
+    setSelectedAthleteId,
+    athletePlans,
+    getAthleteMetrics,
+    runAIAnalysis,
+    saveCoachWorkoutFeedback,
+    theme,
+    planLoadError,
+  } = useApp();
   const isLight = theme === 'light';
+  const today = getTodayDateString();
+
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [activeEvolutionChartTab, setActiveEvolutionChartTab] = useState<'stress' | 'readiness'>('stress');
-  const [showAdditionalMetricsInfo, setShowAdditionalMetricsInfo] = useState(false);
+  const [showAdvancedPhysiology, setShowAdvancedPhysiology] = useState(userRole === 'coach');
+  const [showReportModal, setShowReportModal] = useState(false);
+  const [replyTargetKey, setReplyTargetKey] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState('');
+  const [replyReaction, setReplyReaction] = useState('');
+  const [isSavingReply, setIsSavingReply] = useState(false);
+  const [replyError, setReplyError] = useState('');
 
-  const currentAthleteId = userRole === 'athlete' ? selectedAthleteId : (selectedAthleteId || athletes[0]?.id);
-  const activeAthlete = useMemo(() => athletes.find(a => a.id === currentAthleteId), [athletes, currentAthleteId]);
-  
+  const currentAthleteId = userRole === 'athlete' ? selectedAthleteId : selectedAthleteId || athletes[0]?.id;
+  const activeAthlete = useMemo(() => athletes.find((a) => a.id === currentAthleteId), [athletes, currentAthleteId]);
+
   const handleAIAnalysis = async () => {
     if (!currentAthleteId) return;
     setIsAnalyzing(true);
@@ -76,100 +102,97 @@ export default function Dashboard() {
     }
   };
 
-  const metrics = useMemo(() => currentAthleteId ? getAthleteMetrics(currentAthleteId) : {
-    history: [],
-    completionRate: 0,
-    totalVolumeCompleted: 0,
-    totalVolumePlanned: 0
-  }, [currentAthleteId, getAthleteMetrics]);
+  const metrics = useMemo(
+    () =>
+      currentAthleteId
+        ? getAthleteMetrics(currentAthleteId)
+        : {
+            history: [],
+            completionRate: 0,
+            totalVolumeCompleted: 0,
+            totalVolumePlanned: 0,
+          },
+    [currentAthleteId, getAthleteMetrics]
+  );
 
-  const athletePlan = useMemo(() => currentAthleteId ? athletePlans[currentAthleteId] : null, [currentAthleteId, athletePlans]);
-  
-  const visibleWeeks = useMemo(() => athletePlan?.weeks?.filter(w => w.isVisible === true) || [], [athletePlan]);
-  
-  const nextWorkout = useMemo(() => visibleWeeks.flatMap(w => w.workouts || []).find(work => work && !work.completed && work.type !== 'Descanso'), [visibleWeeks]);
+  const athletePlan = useMemo(
+    () => (currentAthleteId ? athletePlans[currentAthleteId] : null),
+    [currentAthleteId, athletePlans]
+  );
+
+  const portalSchedule = useMemo(
+    () => selectPortalSchedule(athletePlan, today),
+    [athletePlan, today]
+  );
+
+  const visibleWeeks = useMemo(
+    () => athletePlan?.weeks?.filter((w) => w.isVisible === true) || [],
+    [athletePlan]
+  );
+
+  const nextWorkout = useMemo(
+    () =>
+      portalSchedule.todayWorkout?.workout ||
+      visibleWeeks.flatMap((w) => w.workouts || []).find((work) => work && !work.completed && work.type !== 'Descanso'),
+    [portalSchedule.todayWorkout, visibleWeeks]
+  );
+
+  const currentWeekProgress = useMemo(() => {
+    const start = weekStart(today);
+    const activities = getTrainingActivities(athletePlan);
+    const plannedWeek = activities.filter((a) => !a.isFreeRun && a.visible && weekStart(a.date) === start);
+    const completedWeek = activities.filter((a) => a.completed && a.type !== 'Descanso' && weekStart(a.date) === start);
+    const plannedKm = plannedWeek.reduce((s, a) => s + (Number(a.distance) || 0), 0);
+    const completedKm = completedWeek.reduce((s, a) => s + activityDistance(a), 0);
+    const pct = plannedKm > 0 ? Math.min(100, Math.round((completedKm / plannedKm) * 100)) : completedKm > 0 ? 100 : 0;
+    return {
+      plannedKm: Math.round(plannedKm * 10) / 10,
+      completedKm: Math.round(completedKm * 10) / 10,
+      sessionsDone: completedWeek.length,
+      pct,
+    };
+  }, [athletePlan, today]);
 
   const allActivities = useMemo(() => {
-    const filteredAthletes = selectedAthleteId 
-      ? athletes.filter(a => a.id === selectedAthleteId)
-      : athletes;
+    const filteredAthletes = selectedAthleteId ? athletes.filter((a) => a.id === selectedAthleteId) : athletes;
 
-    return filteredAthletes.flatMap(athlete => {
+    return filteredAthletes.flatMap((athlete) => {
       const aPlan = athletePlans[athlete.id];
       if (!aPlan || !aPlan.weeks) return [];
-      
-      return getTrainingActivities(aPlan).filter(w => w.completed).map(w => ({
-        athleteId: athlete.id,
-        athleteName: athlete.name,
-        day: w.day,
-        type: w.type,
-        feedback: w.feedback,
-        rpe: w.rpe || 0,
-        timestamp: new Date(w.date + 'T12:00:00')
-      }));
+
+      return getTrainingActivities(aPlan)
+        .filter((w) => w.completed && w.type !== 'Descanso')
+        .map((w) => {
+          const dist = activityDistance(w);
+          const mins =
+            parseWorkoutDurationToMinutes(w.actualDuration) ||
+            (w.gpsRoute?.totalDurationSeconds ? w.gpsRoute.totalDurationSeconds / 60 : 0);
+          const paceStr =
+            w.gpsRoute?.avgPace || (dist > 0 && mins > 0 ? formatPaceMinPerKm(mins / dist).replace('/km', '') : null);
+          return {
+            activityId: w.activityId,
+            athleteId: athlete.id,
+            athleteName: athlete.name,
+            date: w.date,
+            day: w.day,
+            type: w.isFreeRun ? 'Corrida livre' : w.type,
+            isFreeRun: w.isFreeRun,
+            freeRunId: w.isFreeRun ? w.activityId.replace(/^free:/, '') : undefined,
+            weekIndex: w.weekIndex,
+            dayIndex: w.dayIndex,
+            distanceKm: dist,
+            durationLabel: w.actualDuration || (mins > 0 ? formatHoursMinutes(mins) : null),
+            paceStr,
+            feedback: w.feedback,
+            coachFeedback: w.coachFeedback,
+            coachReaction: w.coachReaction,
+            coachFeedbackAt: w.coachFeedbackAt,
+            rpe: w.rpe ?? null,
+          };
+        })
+        .sort((a, b) => a.date.localeCompare(b.date));
     });
   }, [athletes, athletePlans, selectedAthleteId]);
-
-  const loadGuidance = useMemo(() => {
-    if (!currentAthleteId) return null;
-    
-    const athleteHistory = allActivities
-      .filter(a => a.athleteId === currentAthleteId)
-      .slice(-5);
-
-    if (athleteHistory.length < 3) return { 
-      status: 'Aguardando Dados', 
-      color: 'text-slate-400', 
-      bg: 'bg-slate-50',
-      icon: <ActivityIcon className="w-8 h-8" />,
-      recommendation: 'Registre ao menos 3 sessões com PSE para análise de carga.' 
-    };
-    
-    const avgRPE = athleteHistory.reduce((acc, curr) => acc + curr.rpe, 0) / athleteHistory.length;
-    
-    if (avgRPE > 8.0) return { 
-      status: 'REDUZIR CARGA (OVERREACHING)', 
-      color: 'text-red-600', 
-      bg: 'bg-red-50',
-      icon: <AlertTriangle className="w-8 h-8" />,
-      recommendation: 'O atleta está em zona de fadiga acumulada. Reduza volume ou intensidade na próxima semana para evitar lesões.' 
-    };
-    
-    if (avgRPE >= 5.0 && avgRPE <= 8.0) return { 
-      status: 'ESTABILIZAR / PERFORMAR', 
-      color: 'text-emerald-600', 
-      bg: 'bg-emerald-50',
-      icon: <TrendingIcon className="w-8 h-8" />,
-      recommendation: 'Carga ideal para desenvolvimento. O corpo está respondendo bem ao estímulo planejado.' 
-    };
-    
-    return { 
-      status: 'AUMENTAR CARGA (SUB-ESTÍMULO)', 
-      color: 'text-blue-600', 
-      bg: 'bg-blue-50',
-      icon: <ActivityIcon className="w-8 h-8" />,
-      recommendation: 'Percepção de esforço muito baixa. Considere progredir os volumes ou reduzir os paces alvo.' 
-    };
-  }, [currentAthleteId, allActivities]);
-
-  const teamMetrics = useMemo(() => {
-    if (userRole !== 'coach') return null;
-    
-    const totalAthletes = athletes.length;
-    const activeAthletes = athletes.filter(a => {
-      const plan = athletePlans[a.id];
-      const lastWorkout = getTrainingActivities(plan).filter(w => w.completed).pop();
-      return !!lastWorkout;
-    }).length;
-
-    const averageCompletion = athletes.length > 0 
-      ? athletes.reduce((acc, a) => acc + getAthleteMetrics(a.id).completionRate, 0) / athletes.length
-      : 0;
-
-    const riskAthletes = athletes.filter(a => getAthleteMetrics(a.id).completionRate < 50).length;
-
-    return { totalAthletes, activeAthletes, averageCompletion, riskAthletes };
-  }, [athletes, athletePlans, getAthleteMetrics, userRole]);
 
   const stressTimeline = useMemo(() => {
     if (!activeAthlete || !athletePlan || !athletePlan.weeks) return [];
@@ -179,145 +202,193 @@ export default function Dashboard() {
 
   const currentStress = useMemo(() => {
     if (stressTimeline.length === 0) return { ctl: 0, atl: 0, tsb: 0 };
-    
-    const todayMetrics = stressTimeline.find(day => day.date === getTodayDateString());
+
+    const todayMetrics = stressTimeline.find((day) => day.date === today);
     if (todayMetrics) return todayMetrics;
 
-    // Fallback: usar o último dia que tem algum treino concluído
-    const lastCompletedIdx = [...stressTimeline].reverse().findIndex(d => d.trimp > 0);
+    const lastCompletedIdx = [...stressTimeline].reverse().findIndex((d) => d.trimp > 0);
     if (lastCompletedIdx !== -1) {
       const realIdx = stressTimeline.length - 1 - lastCompletedIdx;
       return stressTimeline[realIdx];
     }
-    
-    // Se nenhum estiver concluído, usar o primeiro dia ou 0
+
     return stressTimeline[0] || { ctl: 0, atl: 0, tsb: 0 };
-  }, [stressTimeline, athletePlan]);
+  }, [stressTimeline, today]);
+
+  const unifiedReadiness = useMemo(
+    () => computeUnifiedReadiness(activeAthlete, currentStress?.tsb ?? 0, today),
+    [activeAthlete, currentStress?.tsb, today]
+  );
+
+  const passportStats = useMemo(
+    () => computeRunnerPassportStats(activeAthlete, athletePlan, today),
+    [activeAthlete, athletePlan, today]
+  );
+
+  const zoneAdherence = useMemo(
+    () => computeZoneAdherence(activeAthlete, athletePlan, today),
+    [activeAthlete, athletePlan, today]
+  );
+
+  const consistencyGoals = useMemo(
+    () => computeConsistencyGoals(activeAthlete, athletePlan, today),
+    [activeAthlete, athletePlan, today]
+  );
 
   const getTsbZoneInfo = (tsb: number) => {
     if (tsb > 10) {
       return {
         name: 'Recuperado e Pronto (Frescor Alto)',
-        desc: 'Seu corpo está bem descansado e pronto para render o máximo de desempenho. Excelente estado para o dia de uma prova ou teste.',
-        actionPlan: 'Momento ideal para dar o seu máximo em provas ou treinos de ritmo forte! Se você não tem competição agendada nos próximos dias, evite ficar muito tempo sem estímulo intenso para não perder o condicionamento adquirido.',
-        color: 'text-blue-600 border-blue-500/20 bg-blue-50/60',
-        badge: 'bg-blue-100 text-blue-800'
+        desc: 'Corpo descansado e pronto para render o máximo em provas ou treinos fortes.',
       };
     }
     if (tsb >= -10 && tsb <= 10) {
       return {
         name: 'Equilibrado (Transição e Ajustes)',
-        desc: 'Equilíbrio ideal entre cansaço acumulado e recuperação. Seu corpo está estável fisiologicamente.',
-        actionPlan: 'Continue seguindo a planilha planejada! Esse estado é ideal para treinos de ritmo moderado e consistência de rodagem. Mantenha os bons hábitos de sono e alimentação para consolidar essa base.',
-        color: 'text-emerald-700 border-emerald-500/20 bg-emerald-50/60',
-        badge: 'bg-emerald-100 text-emerald-800'
+        desc: 'Equilíbrio estável entre cansaço acumulado e recuperação.',
       };
     }
     if (tsb >= -30 && tsb < -10) {
       return {
-        name: 'Zona de Evolução (Carga Ótima de Treino)',
-        desc: 'Você está no ponto ideal de estresse físico positivo. Há cansaço, mas é ele que estimula seu corpo a se adaptar e evoluir.',
-        actionPlan: 'Aqui é onde você mais ganha desempenho! Siga a planilha com foco total na consistência. Capriche na hidratação, alimentação pós-treino e garanta de 7h a 8h de sono de qualidade para recuperar bem.',
-        color: 'text-amber-700 border-amber-500/20 bg-amber-50/60',
-        badge: 'bg-amber-100 text-amber-800'
+        name: 'Zona de Evolução (Carga Ótima)',
+        desc: 'Estresse produtivo que estimula adaptação e ganho de condicionamento.',
       };
     }
     return {
-      name: 'Fadiga Muito Alta (Cuidado / Risco Elevado)',
-      desc: 'O cansaço acumulado está em níveis excessivos e sua energia está muito baixa. Risco aumentado de lesões ou esgotamento físico.',
-      actionPlan: 'ALERTA DE SEGURANÇA! Reduza o volume e intensidade imediatamente. Se o próximo treino for intenso, sugira ao treinador fazer uma corrida regenerativa muito leve ou tirar um dia de descanso total. Priorize o repouso hoje.',
-      color: 'text-red-700 border-red-500/20 bg-red-50/60',
-      badge: 'bg-red-100 text-red-800'
+      name: 'Fadiga Muito Alta (Cuidado)',
+      desc: 'Cansaço acumulado elevado; vale reduzir volume ou intensidade para recuperar.',
     };
   };
 
   const readinessConfrontation = useMemo(() => {
     if (!activeAthlete || !currentStress) return null;
-    
+
+    const isAthleteView = userRole === 'athlete';
     const sub = activeAthlete.readiness || 'ready';
     const objTsb = currentStress.tsb;
-    
+
     let title = '';
-    let status = 'neutral'; // 'success' | 'warning' | 'alert'
+    let status: 'success' | 'warning' | 'alert' | 'neutral' = 'neutral';
     let analysis = '';
     let recommendation = '';
-    
+
     if (sub === 'fatigued') {
       if (objTsb < -10) {
         title = 'Coerência Fisiológica: Sobrecarga Esperada';
         status = 'success';
-        analysis = 'O atleta se percebe cansado (😴) e a carga matemática confirma cansaço acumulado de treinos. O plano está gerando o estresse planejado de adaptação.';
-        recommendation = 'Excelente autopercepção de esforço do atleta. Mantenha os treinos planejados, mas foque em estratégias extras de liberação miofascial, sono longo e hidratação rica.';
+        analysis = isAthleteView
+          ? 'Você reportou cansaço e o modelo de carga confirma acúmulo de treinos recente. É uma resposta esperada do bloco atual.'
+          : 'O atleta se percebe cansado e a carga matemática confirma cansaço acumulado. O plano está gerando o estresse previsto.';
+        recommendation = isAthleteView
+          ? 'Mantenha o foco na recuperação: caprichar no sono, hidratação e respeitar os treinos leves faz parte da evolução.'
+          : 'Boa autopercepção do atleta. Manter estratégia de recuperação (sono, hidratação e liberação) antes do próximo estímulo forte.';
       } else {
         title = 'Alerta de Recuperação Inadequada (Fatores Externos)';
         status = 'warning';
-        analysis = 'O modelo indica que o corpo teoricamente deveria estar fresco/recuperado, mas o atleta reporta cansaço físico considerável (😴).';
-        recommendation = 'Investigue sono prejudicado, estresse do dia a dia, rotina pesada de trabalho ou alimentação inadequada. Se persistir, reduza a intensidade das rodagens hoje.';
+        analysis = isAthleteView
+          ? 'Pela carga de treinos você deveria estar mais descansado, mas você relatou cansaço considerável hoje.'
+          : 'O modelo indica frescor físico, mas o atleta relata cansaço considerável.';
+        recommendation = isAthleteView
+          ? 'Observe qualidade do sono, estresse da rotina e alimentação. Se o cansaço persistir, converse com seu treinador para aliviar o ritmo.'
+          : 'Investigar sono, estresse externo ou nutrição. Se persistir, reduzir intensidade das rodagens.';
       }
     } else if (sub === 'recovering') {
       if (objTsb >= -30 && objTsb < -10) {
         title = 'Recuperação Ativa em Curso';
         status = 'success';
-        analysis = 'O atleta se percebe em processo de recuperação (🧘) durante um bloco ativo de treinos pesados. Alinhamento perfeito.';
-        recommendation = 'Evite treinos de qualidade máxima hoje. Priorize rodagens regenerativas leves na Zona 1 ou 2 de ritmos.';
+        analysis = isAthleteView
+          ? 'Você está focado em recuperar durante um bloco de carga produtiva. Excelente sintonia com seu corpo.'
+          : 'O atleta se percebe em recuperação durante bloco ativo de carga. Alinhamento adequado.';
+        recommendation = isAthleteView
+          ? 'Evite forçar o ritmo hoje e priorize rodagens regenerativas confortáveis em Z1/Z2.'
+          : 'Evitar treinos de máxima intensidade hoje e priorizar rodagens regenerativas em Z1/Z2.';
       } else if (objTsb >= -10) {
         title = 'Fase de Recuperação Concluída';
         status = 'neutral';
-        analysis = 'O atleta está focado em se recuperar e o modelo matemático já aponta prontidão física e frescor muscular.';
-        recommendation = 'O atleta está em perfeitas condições para retornar gradualmente aos treinos de volume ou intensidade moderada.';
+        analysis = isAthleteView
+          ? 'Você buscou recuperação e sua carga mostra que o organismo já está recuperando o frescor muscular.'
+          : 'O atleta focou em recuperação e o modelo já aponta boa disponibilidade física.';
+        recommendation = isAthleteView
+          ? 'Você está em ótima condição para retomar gradualmente os treinos principais da semana.'
+          : 'Atleta em boas condições para retomar estímulos de qualidade ou volume moderado.';
       } else {
-        title = 'Alerta: Cuidado, Necessidade de Repouso';
+        title = 'Alerta: Necessidade de Repouso';
         status = 'alert';
-        analysis = 'A carga de treinos acumulada é muito alta (corpo sobrecarregado) e o atleta já identificou a necessidade crítica de focar em se recuperar (🧘).';
-        recommendation = 'Evite tiros rápidos ou treinos de limiar. Dê preferência a um dia de descanso total (off) ou corrida super leve e curta.';
+        analysis = isAthleteView
+          ? 'Sua carga recente está bem alta e você já sinalizou necessidade de recuperar.'
+          : 'Carga acumulada muito elevada e atleta sinalizou necessidade de recuperação.';
+        recommendation = isAthleteView
+          ? 'Evite tiros fortes hoje. Alinhe com seu treinador um dia de descanso ou trote bem leve e curto.'
+          : 'Evitar estímulos máximos; priorizar descanso ou regenerativo curto e muito leve.';
       }
-    } else { // sub === 'ready'
+    } else {
       if (objTsb < -30) {
-        title = 'Atenção: Risco Oculto de Lesão (Overconfidence)';
+        title = 'Atenção: Risco Oculto de Sobrecarga';
         status = 'alert';
-        analysis = 'O atleta se sente excelente e pronto para voar (⚡), mas o modelo matemático indica cansaço extremo acumulado nos últimos 7 dias.';
-        recommendation = 'Risco clássico de estiramento ou lesão por excesso de confiança das pernas. O treinador deve segurar o ímpeto e não permitir extrapolar as distâncias ou velocidades previstas.';
+        analysis = isAthleteView
+          ? 'Você se sente muito disposto hoje, mas sua carga acumulada nos últimos 7 dias está bastante alta.'
+          : 'O atleta se sente excelente, mas o modelo indica fadiga acumulada alta nos últimos 7 dias.';
+        recommendation = isAthleteView
+          ? 'Cuidado com a empolgação para não exagerar além da planilha. Respeite exatamente a distância e o pace prescritos.'
+          : 'Risco clássico de lesão por excesso de confiança. Segurar o ímpeto e não extrapolar distâncias ou ritmos.';
       } else if (objTsb >= -30 && objTsb < -10) {
-        title = 'Aproveitamento Ótimo (Consistência de Rendimento)';
+        title = 'Aproveitamento Ótimo (Consistência)';
         status = 'success';
-        analysis = 'O atleta está em bloco de desenvolvimento físico produtivo e se sente forte, confiante e totalmente pronto (⚡).';
-        recommendation = 'Excelente momento de evolução! Siga a planilha de perto. Estimule o atleta a caprichar no treino chave de qualidade da semana.';
+        analysis = isAthleteView
+          ? 'Você está em um bloco produtivo de treino e se sente forte e disposto para cumprir a rotina.'
+          : 'O atleta está em bloco produtivo e se sente forte, confiante e pronto.';
+        recommendation = isAthleteView
+          ? 'Excelente momento de evolução! Siga a planilha com disciplina e capricho nos treinos-chave.'
+          : 'Momento ótimo de evolução; manter progressão planejada e foco na sessão-chave.';
       } else {
-        title = 'Prontidão Total Confirmada (Zona Verde)';
+        title = 'Prontidão Total Confirmada';
         status = 'success';
-        analysis = 'O corpo está totalmente zerado de cansaço acumulado e o atleta se sente pronto e enérgico (⚡) para dar o máximo.';
-        recommendation = 'Momento perfeito para aplicar testes de esforço/VO2máx, treinos chave de tiro de alta intensidade ou simulação de prova!';
+        analysis = isAthleteView
+          ? 'Seu corpo está leve, sem fadiga acumulada excessiva, e você se sente com ótima energia hoje.'
+          : 'Fadiga baixa e atleta se percebe pronto e enérgico para desempenho máximo.';
+        recommendation = isAthleteView
+          ? 'Ótimo cenário para encarar treinos de ritmo forte, testes de esforço ou dia de prova!'
+          : 'Momento propício para testes de avaliação aeróbica, treinos de alta qualidade ou competição.';
       }
     }
-    
-    return { title, status, analysis, recommendation, subjective: sub };
-  }, [activeAthlete, currentStress]);
 
-  // Cálculo da Relação Carga Aguda:Crônica (ACWR - Tim Gabbett)
+    return { title, status, analysis, recommendation, subjective: sub };
+  }, [activeAthlete, currentStress, userRole]);
+
   const acwrData = useMemo(() => {
     if (!currentStress) {
-      return { 
-        value: 1.0, 
-        formatted: '1.00', 
-        status: 'optimal', 
-        label: 'Zona Doce (Sweet Spot)', 
-        badgeColor: 'text-emerald-700 bg-emerald-500/10 border-emerald-500/20', 
-        desc: 'Equilíbrio ótimo entre cansaço recente e adaptação crônica. Risco mínimo de lesão.' 
+      return {
+        value: 1.0,
+        formatted: '1.00',
+        status: 'optimal',
+        label: 'Zona Doce (0.80 - 1.30)',
+        badgeColor: 'text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border-emerald-500/20',
+        desc: 'Equilíbrio ótimo entre carga recente e base crônica.',
       };
     }
     const ctl = currentStress.ctl || 0;
     const atl = currentStress.atl || 0;
-    const value = ctl > 0 ? (atl / ctl) : (atl > 0 ? 1.4 : 1.0);
+    if (stressTimeline.length < 14 || ctl < 10) {
+      return {
+        value: 1.0,
+        formatted: '--',
+        status: 'optimal',
+        label: 'Construindo base (< 14 dias)',
+        badgeColor: 'text-sky-700 dark:text-sky-300 bg-sky-500/10 border-sky-500/20',
+        desc: 'A razão aguda:crônica se estabiliza após 14 dias de treinos registrados.',
+      };
+    }
+    const value = atl / ctl;
     const formatted = value.toFixed(2);
-    
+
     if (value < 0.8) {
       return {
         value,
         formatted,
         status: 'under',
-        label: 'Sub-treinamento (< 0.80)',
-        badgeColor: 'text-blue-700 bg-blue-500/10 border-blue-500/20',
-        desc: 'Carga recente menor que o histórico. Risco baixo de lesão, mas destreinamento gradual.'
+        label: 'Carga Baixa (< 0.80)',
+        badgeColor: 'text-sky-700 dark:text-sky-300 bg-sky-500/10 border-sky-500/20',
+        desc: 'Carga recente menor que seu histórico. Baixo risco, ideal em polimento ou retorno.',
       };
     }
     if (value <= 1.3) {
@@ -325,9 +396,9 @@ export default function Dashboard() {
         value,
         formatted,
         status: 'optimal',
-        label: 'Zona Doce / Sweet Spot (0.80 - 1.30)',
-        badgeColor: 'text-emerald-700 bg-emerald-500/10 border-emerald-500/20',
-        desc: 'Zona ideal de evolução! Máxima resposta adaptativa com risco mínimo de lesão.'
+        label: 'Zona Doce (0.80 - 1.30)',
+        badgeColor: 'text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 border-emerald-500/20',
+        desc: 'Zona ideal de evolução com risco reduzido de sobrecarga.',
       };
     }
     if (value <= 1.5) {
@@ -335,102 +406,27 @@ export default function Dashboard() {
         value,
         formatted,
         status: 'warning',
-        label: 'Zona de Atenção (1.31 - 1.50)',
-        badgeColor: 'text-amber-700 bg-amber-500/10 border-amber-500/20',
-        desc: 'Aumento rápido de carga aguda (Ramp Rate alto). Monitore dores e qualidade de sono.'
+        label: 'Atenção (1.31 - 1.50)',
+        badgeColor: 'text-amber-700 dark:text-amber-300 bg-amber-500/10 border-amber-500/20',
+        desc: 'Aumento rápido de carga nesta semana. Monitore dores musculares e sono.',
       };
     }
     return {
       value,
       formatted,
       status: 'danger',
-      label: 'Zona de Risco de Lesão (> 1.50)',
-      badgeColor: 'text-rose-700 bg-rose-500/10 border-rose-500/20',
-      desc: 'Pico agudo de carga (Spike > 1.5). Risco elevado de sobrecarga articular ou estiramento.'
+      label: 'Risco Elevado (> 1.50)',
+      badgeColor: 'text-rose-700 dark:text-rose-300 bg-rose-500/10 border-rose-500/20',
+      desc: 'Pico agudo de carga. Vale atenção redobrada para prevenir lesões.',
     };
   }, [currentStress]);
 
-  // Cálculo Integrado de Bateria Corporal e Nível de Energia (0 a 100%)
-  const energyLevelData = useMemo(() => {
-    if (!activeAthlete) {
-      return { 
-        score: 75, 
-        label: 'Energia Equilibrada', 
-        status: 'good', 
-        gradient: 'from-emerald-500 to-teal-400', 
-        textColor: 'text-emerald-600',
-        bgColor: 'bg-emerald-50 border-emerald-200',
-        desc: 'Nível de vitalidade consistente para o treino.' 
-      };
-    }
-    
-    // TSB normalizado entre 15% e 100%
-    const tsb = currentStress?.tsb ?? 0;
-    const tsbPct = Math.min(100, Math.max(15, Math.round(((tsb + 35) / 55) * 100)));
-    
-    let score = tsbPct;
-    const lastR = activeAthlete.lastReadiness;
-    
-    if (lastR && lastR.readinessScore !== undefined) {
-      // 65% Prontidão Diária Relatada (sono, dor, estresse, humor) + 35% Frescor Fisiológico Matemático (TSB)
-      score = Math.round((lastR.readinessScore * 0.65) + (tsbPct * 0.35));
-    }
-    
-    score = Math.min(100, Math.max(5, score));
-    
-    if (score >= 85) {
-      return {
-        score,
-        label: '⚡ Pico de Energia & Prontidão Total',
-        status: 'peak',
-        gradient: 'from-emerald-500 via-teal-400 to-cyan-400',
-        textColor: 'text-emerald-700',
-        bgColor: 'bg-emerald-50/80 border-emerald-300',
-        desc: lastR?.sleepHours 
-          ? `Sono reparador (${lastR.sleepHours}h) e pernas descansadas. Corpo no auge da responsividade para render o máximo.`
-          : 'Excelente frescor físico e neuromuscular. Organismo pronto para estímulos fortes.'
-      };
-    }
-    if (score >= 65) {
-      return {
-        score,
-        label: '🟢 Energia Elevada & Boa Disposição',
-        status: 'high',
-        gradient: 'from-teal-500 to-emerald-400',
-        textColor: 'text-teal-700',
-        bgColor: 'bg-teal-50/80 border-teal-300',
-        desc: 'Bateria corporal saudável para cumprir a sessão prevista com ritmo consistente e boa técnica.'
-      };
-    }
-    if (score >= 45) {
-      return {
-        score,
-        label: '🟡 Energia Moderada (Em Adaptação / Recuperação)',
-        status: 'moderate',
-        gradient: 'from-amber-500 to-yellow-400',
-        textColor: 'text-amber-700',
-        bgColor: 'bg-amber-50/80 border-amber-300',
-        desc: 'Cansaço acumulado normal de ciclo de treinamento. Mantenha os ritmos previstos sem forçar além da planilha.'
-      };
-    }
-    return {
-      score,
-      label: '🔴 Bateria Baixa / Fadiga Acumulada',
-      status: 'low',
-      gradient: 'from-rose-500 to-red-400',
-      textColor: 'text-rose-700',
-      bgColor: 'bg-rose-50/80 border-rose-300',
-      desc: 'Bateria corporal drenada. Priorize sono, hidratação profunda e considere treino regenerativo ou descanso ativo.'
-    };
-  }, [activeAthlete, currentStress]);
-
-  // Histórico de Prontidão Diária para Gráficos
   const readinessHistoryTimeline = useMemo(() => {
     if (!activeAthlete?.readinessHistory || activeAthlete.readinessHistory.length === 0) return [];
     return [...activeAthlete.readinessHistory]
       .sort((a, b) => a.date.localeCompare(b.date))
       .slice(-14)
-      .map(entry => ({
+      .map((entry) => ({
         dateStr: entry.date.split('-').slice(1).reverse().join('/'),
         fullDate: entry.date,
         readinessScore: entry.readinessScore,
@@ -443,779 +439,1037 @@ export default function Dashboard() {
       }));
   }, [activeAthlete]);
 
-  if (userRole === 'coach' && !selectedAthleteId) return <div className="space-y-6 pb-10 min-w-0">
-    <header><h1 className={`text-2xl sm:text-3xl font-black uppercase italic tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>Painel Geral ProRun LB</h1><p className={`text-sm mt-2 ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>Prontidão, execução e acompanhamento do elenco.</p></header>
-    <BillingExpiryCard/>
-    <CoachOverview syncFailed={planLoadError} athletes={athletes} plans={athletePlans} today={getTodayDateString()} isLight={isLight} onOpen={id => { setSelectedAthleteId(id); window.scrollTo({top:0,behavior:'auto'}); }} />
-  </div>;
+  const surface = isLight
+    ? 'bg-white border-slate-200 text-slate-900'
+    : 'bg-slate-900 border-slate-800 text-slate-100';
+  const subtleCard = isLight
+    ? 'bg-slate-50 border-slate-200/80 text-slate-900'
+    : 'bg-slate-950/60 border-slate-800 text-slate-100';
+  const muted = isLight ? 'text-slate-600' : 'text-slate-400';
+
+  if (userRole === 'coach' && !selectedAthleteId) {
+    return (
+      <div className="space-y-6 pb-10 min-w-0">
+        <header>
+          <h1 className={`text-2xl sm:text-3xl font-black tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
+            Painel Geral ProRun LB
+          </h1>
+          <p className={`text-sm mt-1.5 ${muted}`}>
+            Triagem rápida por prontidão, risco de carga e execução do elenco.
+          </p>
+        </header>
+        <BillingExpiryCard />
+        <CoachOverview
+          syncFailed={planLoadError}
+          athletes={athletes}
+          plans={athletePlans}
+          today={today}
+          isLight={isLight}
+          onOpen={(id) => {
+            setSelectedAthleteId(id);
+            window.scrollTo({ top: 0, behavior: 'auto' });
+          }}
+        />
+      </div>
+    );
+  }
+
+  const tenKPrediction = passportStats.predictions.find((p) => p.distanceName === '10K');
+  const batteryTone =
+    unifiedReadiness.status === 'peak' || unifiedReadiness.status === 'high'
+      ? isLight
+        ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
+        : 'bg-emerald-950/30 border-emerald-800/50 text-emerald-100'
+      : unifiedReadiness.status === 'moderate'
+      ? isLight
+        ? 'bg-amber-50 border-amber-200 text-amber-950'
+        : 'bg-amber-950/30 border-amber-800/50 text-amber-100'
+      : isLight
+      ? 'bg-rose-50 border-rose-200 text-rose-950'
+      : 'bg-rose-950/30 border-rose-800/50 text-rose-100';
 
   return (
-    <div data-athlete-dashboard className="space-y-8 animate-fade-in pb-10 min-w-0 [&>*]:min-w-0">
-      <BillingExpiryCard/>
+    <div data-athlete-dashboard className="space-y-6 animate-fade-in pb-12 min-w-0 [&>*]:min-w-0">
+      <BillingExpiryCard />
+
+      {/* Cabeçalho Limpo */}
       <header className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
-          <h1 className="text-3xl md:text-4xl font-black text-white uppercase italic tracking-tighter flex flex-wrap items-center gap-2 min-w-0 drop-shadow-sm">
-            Olá, <span className="text-emerald-400 bg-emerald-400/10 px-3 py-1 rounded-2xl min-w-0 max-w-full break-words border border-emerald-400/20">{userRole === 'coach' ? 'Coach Leandro' : (activeAthlete?.name.split(' ')[0] || 'Atleta')}</span>! 👋
-            {userRole === 'coach' && activeAthlete?.readiness && (
-              <span className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-white/5 border border-white/10 text-xl shadow-sm" title={`Prontidão: ${activeAthlete.readiness}`}>
-                {activeAthlete.readiness === 'fatigued' ? '😴' : activeAthlete.readiness === 'recovering' ? '🧘' : '⚡'}
-              </span>
-            )}
+          <h1 className={`text-2xl sm:text-3xl font-black tracking-tight ${isLight ? 'text-slate-900' : 'text-white'}`}>
+            Olá, {userRole === 'coach' ? 'Coach Leandro' : activeAthlete?.name.split(' ')[0] || 'Atleta'}
           </h1>
-          <p className="text-slate-300 mt-2 font-medium italic text-sm md:text-base opacity-90">
-            {userRole === 'coach' 
-              ? (selectedAthleteId ? `Monitorando performance de: ${activeAthlete?.name}` : 'Visão geral do seu elenco estratégico.') 
-              : 'Seu centro de performance técnica em tempo real.'}
+          <p className={`mt-1 text-sm ${muted}`}>
+            {userRole === 'coach'
+              ? `Acompanhamento individual de ${activeAthlete?.name || 'Atleta'}`
+              : 'Seu resumo diário de treino, energia e evolução na corrida.'}
           </p>
         </div>
-        <div className="flex gap-3">
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {activeAthlete && (
+            <button
+              type="button"
+              onClick={() => setShowReportModal(true)}
+              className={`min-h-[44px] px-4 py-2.5 rounded-xl border font-bold text-xs flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                isLight
+                  ? 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+              }`}
+            >
+              <FileBarChart2 className="w-4 h-4 text-emerald-500" /> Relatório Mensal
+            </button>
+          )}
           {userRole === 'coach' && selectedAthleteId && (
-            <button 
+            <button
+              type="button"
               onClick={() => setSelectedAthleteId(null)}
-              className="bg-white border-2 border-slate-100 text-slate-400 hover:text-emerald-600 hover:border-emerald-100 px-6 py-3 rounded-2xl font-black uppercase italic tracking-tighter text-xs transition-all shadow-sm"
+              className={`min-h-[44px] px-4 py-2.5 rounded-xl border font-bold text-xs transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                isLight
+                  ? 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                  : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+              }`}
             >
               Visão do Time
             </button>
           )}
           {userRole === 'coach' && currentAthleteId && (
-            <button 
+            <button
+              type="button"
               onClick={handleAIAnalysis}
               disabled={isAnalyzing}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-3 rounded-2xl font-black uppercase italic tracking-tighter text-xs flex items-center gap-2 transition-all disabled:opacity-50 shadow-lg shadow-emerald-500/20 hover:scale-105"
+              className="min-h-[44px] bg-emerald-600 hover:bg-emerald-700 text-white px-5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
             >
-              <Zap className={`w-4 h-4 ${isAnalyzing ? 'animate-pulse' : ''} text-white`} />
-              {isAnalyzing ? 'Analisando...' : 'Análise IA'}
+              <Zap className={`w-4 h-4 ${isAnalyzing ? 'animate-pulse' : ''}`} />
+              {isAnalyzing ? 'Analisando...' : 'Atualizar IA'}
             </button>
           )}
         </div>
       </header>
 
-      {userRole === 'coach' && !selectedAthleteId && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-           <div className="bg-white p-8 rounded-[2.5rem] border border-slate-100 shadow-sm flex flex-col md:flex-row items-center gap-6 group hover:border-emerald-200 transition-all">
-              <div className="bg-slate-50 p-5 rounded-3xl group-hover:bg-emerald-50 transition-colors">
-                 <Calendar className="w-10 h-10 text-slate-400 group-hover:text-emerald-600" />
-              </div>
-              <div className="flex-1">
-                 <h3 className="text-xl font-black text-slate-800 uppercase italic tracking-tighter mb-2">Seus Templates</h3>
-                 <p className="text-slate-500 text-sm font-medium italic">Gerencie e aplique semanas de treino pré-definidas em seu elenco.</p>
-              </div>
-              <Link to="/periodization" className="bg-slate-900 text-white px-6 py-3 rounded-xl font-black text-[10px] uppercase italic tracking-widest hover:bg-black transition-all">
-                 VER TODOS
-              </Link>
-           </div>
-           
-           <div className="bg-gradient-to-br from-emerald-600 to-emerald-800 p-8 rounded-[2.5rem] shadow-xl text-white flex flex-col md:flex-row items-center gap-6">
-              <div className="bg-white/20 p-5 rounded-3xl backdrop-blur-md">
-                 <CheckCircle className="w-10 h-10 text-emerald-400" />
-              </div>
-              <div className="flex-1 text-center md:text-left">
-                 <h3 className="text-xl font-black uppercase italic tracking-tighter mb-2 leading-none">Notificações Push</h3>
-                 <p className="text-emerald-100/70 text-sm font-medium italic">Lembretes de treino automáticos para seus atletas.</p>
-              </div>
-              <div className="bg-emerald-400/20 px-4 py-2 rounded-lg border border-emerald-400/30">
-                 <span className="text-[10px] font-black uppercase italic tracking-widest">SISTEMA ATIVO</span>
-              </div>
-           </div>
-        </div>
-      )}
-
-      {userRole === 'athlete' && (
-        <div className="bg-emerald-50 border-2 border-emerald-100 p-6 rounded-[2rem] flex flex-col md:flex-row items-center justify-between gap-4 animate-fade-in shadow-sm no-print">
-          <div className="flex items-center gap-4 min-w-0 w-full">
-            <div className="bg-emerald-500 w-12 h-12 shrink-0 grid place-items-center rounded-2xl shadow-lg shadow-emerald-500/20">
-              <BellRing className="w-6 h-6 shrink-0 text-white" aria-hidden="true" />
-            </div>
-            <div>
-              <p className="font-black text-slate-900 uppercase italic tracking-tighter">Lembrete de Prontidão</p>
-              <p className="text-xs text-slate-500 font-medium italic">Preencha sua prontidão antes do treino. Ao finalizar, registre sua PSE e feedback para o treinador acompanhar sua evolução.</p>
-            </div>
-          </div>
-          <Link to="/athlete-portal" className="w-full md:w-auto bg-emerald-950 text-white px-8 py-3 rounded-xl font-black text-[10px] uppercase italic tracking-widest hover:bg-black transition-all text-center">
-            Ir para o Portal
-          </Link>
-        </div>
-      )}
-
+      {/* Bloco Hero: Comece pelo Hoje (Treino de Hoje + Bateria Unificada) */}
       {activeAthlete && (
-        <AIPerformanceHub 
-          athlete={activeAthlete} 
-          isAnalyzing={isAnalyzing} 
-          onAnalyze={handleAIAnalysis} 
-          canAnalyze={userRole === 'coach'}
-        />
+        <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+          {/* Card Principal: Treino de Hoje & Semana Atual */}
+          <div className={`lg:col-span-7 rounded-3xl border p-6 shadow-sm flex flex-col justify-between ${surface}`}>
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                  <Calendar className="w-4 h-4" />
+                  {portalSchedule.todayWorkout ? 'Treino de Hoje' : 'Próximo Foco na Planilha'}
+                </span>
+                <div className={`flex items-center gap-2 text-xs font-semibold tabular-nums ${muted}`}>
+                  {(activeAthlete.gamification?.streak || 0) > 0 && (
+                    <span className="text-amber-600 dark:text-amber-400 font-bold">
+                      {activeAthlete.gamification?.streak} seguido(s)
+                    </span>
+                  )}
+                  {(activeAthlete.gamification?.streak || 0) > 0 && <span aria-hidden="true">·</span>}
+                  <span>Nível {activeAthlete.gamification?.level || 1}</span>
+                </div>
+              </div>
+
+              {portalSchedule.todayWorkout ? (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <h2 className="text-2xl font-black tracking-tight">
+                      {portalSchedule.todayWorkout.workout.type}
+                      {portalSchedule.todayWorkout.workout.distance
+                        ? ` · ${portalSchedule.todayWorkout.workout.distance} km`
+                        : ''}
+                    </h2>
+                    <span className={`text-xs font-bold ${
+                      portalSchedule.todayWorkout.workout.completed
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : muted
+                    }`}>
+                      {portalSchedule.todayWorkout.workout.completed ? 'Concluído hoje' : 'Programado para hoje'}
+                    </span>
+                  </div>
+                  <p className={`text-sm leading-relaxed ${muted}`}>
+                    {portalSchedule.todayWorkout.workout.customDescription ||
+                      'Sessão publicada na sua planilha do dia. Abra o treino para ver zonas e registrar.'}
+                  </p>
+                </div>
+              ) : nextWorkout ? (
+                <div className="space-y-2">
+                  <h2 className="text-xl font-black tracking-tight">
+                    {nextWorkout.type}
+                    {nextWorkout.distance ? ` · ${nextWorkout.distance} km` : ''}
+                  </h2>
+                  <p className={`text-sm leading-relaxed line-clamp-2 ${muted}`}>
+                    {nextWorkout.customDescription || 'Sem treino publicado especificamente para hoje. Veja sua programação completa.'}
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-1.5">
+                  <h2 className="text-xl font-black tracking-tight">Dia livre ou aguardando publicação</h2>
+                  <p className={`text-sm ${muted}`}>
+                    Você pode registrar uma corrida livre ou acompanhar suas zonas enquanto a próxima semana é publicada.
+                  </p>
+                </div>
+              )}
+
+              {/* Progresso da Semana Atual */}
+              <div className={`mt-5 p-4 rounded-2xl border ${subtleCard}`}>
+                <div className="flex items-center justify-between text-xs font-semibold mb-2">
+                  <span>Semana atual (segunda a domingo)</span>
+                  <span className="tabular-nums font-black">
+                    {currentWeekProgress.completedKm.toFixed(1)} km
+                    {currentWeekProgress.plannedKm > 0 ? ` / ${currentWeekProgress.plannedKm.toFixed(1)} km` : ''}
+                  </span>
+                </div>
+                <div className={`h-2 rounded-full overflow-hidden ${isLight ? 'bg-slate-200' : 'bg-slate-800'}`}>
+                  <div
+                    className="h-full bg-emerald-500 rounded-full transition-all"
+                    style={{ width: `${currentWeekProgress.pct}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 mt-5 pt-4 border-t border-slate-200/70 dark:border-slate-800">
+              <Link
+                to="/athlete-portal"
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Play className="w-4 h-4" />
+                {portalSchedule.todayWorkout?.workout.completed ? 'Ver Treino & Histórico' : 'Abrir Meu Treino'}
+              </Link>
+              <Link
+                to="/profile"
+                className={`min-h-[44px] px-4 py-2.5 rounded-xl border font-bold text-xs flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
+                  isLight
+                    ? 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                    : 'border-slate-700 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                Passaporte & RPs <ChevronRight className="w-3.5 h-3.5" />
+              </Link>
+            </div>
+          </div>
+
+          {/* Card Unificado de Bateria Corporal & Prontidão Hoje */}
+          <div className={`lg:col-span-5 rounded-3xl border p-6 shadow-sm flex flex-col justify-between ${surface}`}>
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-4">
+                <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                  <BatteryCharging className="w-4 h-4" /> Sua Bateria & Prontidão
+                </span>
+                <span className={`text-xs font-semibold tabular-nums ${muted}`}>
+                  {unifiedReadiness.hasCheckinToday
+                    ? 'Check-in de hoje'
+                    : unifiedReadiness.latestCheckinDate
+                    ? `Último check-in ${formatShortDateBr(unifiedReadiness.latestCheckinDate)}`
+                    : 'Baseado na carga'}
+                </span>
+              </div>
+
+              <div className={`p-4 rounded-2xl border flex items-center justify-between gap-4 ${batteryTone}`}>
+                <div>
+                  <p className="text-xs font-bold opacity-80">Índice Unificado</p>
+                  <p className="text-lg font-black mt-0.5">{unifiedReadiness.label}</p>
+                </div>
+                <div className="text-right tabular-nums">
+                  <span className="text-4xl font-black">{unifiedReadiness.score}%</span>
+                </div>
+              </div>
+
+              <p className={`text-sm leading-relaxed mt-4 ${muted}`}>
+                {userRole === 'coach' ? unifiedReadiness.coachAdvice : unifiedReadiness.athleteAdvice}
+              </p>
+
+              {/* Linha de base de FC de Repouso */}
+              <div className={`mt-4 p-3.5 rounded-2xl border text-xs ${subtleCard}`}>
+                <div className="flex items-center justify-between gap-2 font-bold">
+                  <span className="flex items-center gap-1.5">
+                    <Heart className="w-3.5 h-3.5 text-rose-500" /> FC de Repouso
+                  </span>
+                  <span className="tabular-nums">
+                    {unifiedReadiness.restingHr.latest ? `${unifiedReadiness.restingHr.latest} bpm` : 'Sem registro'}
+                  </span>
+                </div>
+                <p className={`text-[11px] mt-1 ${muted}`}>{unifiedReadiness.restingHr.summary}</p>
+              </div>
+            </div>
+
+            {userRole === 'athlete' && !unifiedReadiness.hasCheckinToday && (
+              <Link
+                to="/athlete-portal"
+                className="mt-4 min-h-[44px] w-full px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-emerald-600 hover:bg-black dark:hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2 transition-colors"
+              >
+                <ClipboardCheck className="w-4 h-4" /> Preencher Check-in de Hoje
+              </Link>
+            )}
+          </div>
+        </section>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-        <div className="bg-white p-6 rounded-[2rem] shadow-sm border border-slate-100 flex items-center justify-between group relative">
-          <div>
-            <div className="flex items-center gap-1.5 mb-1">
-               <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Adesão ao Ciclo</p>
-               <div className="relative cursor-help">
-                  <Info className="w-3 h-3 text-slate-300" />
-                  <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-48 bg-slate-900 text-white text-[9px] font-bold p-2 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50 shadow-xl">
-                    Percentual de sessões concluídas em relação ao total planejado pelo treinador.
-                  </div>
-               </div>
-            </div>
-            <p className="text-3xl font-black text-slate-800">{metrics.completionRate}%</p>
+      {/* 4 KPIs de Ciclo com Contexto Real */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className={`p-5 rounded-3xl border shadow-sm flex items-center justify-between gap-3 ${surface}`}>
+          <div className="min-w-0">
+            <p className={`text-xs font-bold ${muted}`}>Adesão ao ciclo</p>
+            <p className="text-3xl font-black tabular-nums mt-1">{metrics.completionRate}%</p>
+            <p className={`text-[11px] mt-1 ${muted}`}>Treinos concluídos vs prescritos</p>
           </div>
-          <div className="bg-emerald-50 p-3 rounded-2xl text-emerald-600">
+          <div className="bg-emerald-500/10 p-3 rounded-2xl text-emerald-600 dark:text-emerald-400 shrink-0">
             <CheckCircle className="w-6 h-6" />
           </div>
         </div>
-        
-        <div className="bg-white p-6 rounded-[2rem] shadow-sm border border-slate-100 flex items-center justify-between">
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Executado (KM)</p>
-            <p className="text-3xl font-black text-emerald-600">{metrics.totalVolumeCompleted.toFixed(1)}</p>
+
+        <div className={`p-5 rounded-3xl border shadow-sm flex items-center justify-between gap-3 ${surface}`}>
+          <div className="min-w-0 flex-1">
+            <p className={`text-xs font-bold ${muted}`}>Volume no ciclo</p>
+            <p className="text-3xl font-black tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">
+              {metrics.totalVolumeCompleted.toFixed(1)} <span className="text-sm font-bold">km</span>
+            </p>
+            <p className={`text-[11px] tabular-nums mt-1 ${muted}`}>
+              {metrics.totalVolumePlanned > 0
+                ? `de ${metrics.totalVolumePlanned.toFixed(1)} km previstos`
+                : 'Total acumulado no ciclo'}
+            </p>
           </div>
-          <div className="bg-emerald-50 p-3 rounded-2xl text-emerald-600">
+          <div className="bg-emerald-500/10 p-3 rounded-2xl text-emerald-600 dark:text-emerald-400 shrink-0">
             <Clock className="w-6 h-6" />
           </div>
         </div>
 
-        <div className="bg-white p-6 rounded-[2rem] shadow-sm border border-slate-100 flex items-center justify-between">
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">VDOT Atual</p>
-            <p className="text-3xl font-black text-slate-800">{activeAthlete?.metrics.vdot || '--'}</p>
+        <div className={`p-5 rounded-3xl border shadow-sm flex items-center justify-between gap-3 ${surface}`}>
+          <div className="min-w-0">
+            <p className={`text-xs font-bold ${muted}`}>Índice de Corrida</p>
+            <p className="text-3xl font-black tabular-nums mt-1">{activeAthlete?.metrics.vdot || '--'}</p>
+            <p className={`text-[11px] tabular-nums mt-1 ${muted}`}>
+              {tenKPrediction ? `10K estimado: ${tenKPrediction.estimatedTime}` : 'Defina seu índice em Minhas Zonas'}
+            </p>
           </div>
-          <div className="bg-purple-50 p-3 rounded-2xl text-purple-600">
+          <div className="bg-purple-500/10 p-3 rounded-2xl text-purple-600 dark:text-purple-400 shrink-0">
             <Activity className="w-6 h-6" />
           </div>
         </div>
 
-        <div className="bg-white p-6 rounded-[2rem] shadow-sm border border-slate-100 flex items-center justify-between">
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Meta</p>
-            <p className="text-[11px] font-black text-emerald-700 uppercase italic line-clamp-2">{athletePlan?.specificGoal || '--'}</p>
+        <div className={`p-5 rounded-3xl border shadow-sm flex items-center justify-between gap-3 ${surface}`}>
+          <div className="min-w-0">
+            <p className={`text-xs font-bold ${muted}`}>Meta do ciclo</p>
+            <p className="text-sm font-black text-emerald-700 dark:text-emerald-400 line-clamp-2 mt-1">
+              {passportStats.goalCountdown.goalTitle}
+            </p>
+            <p className={`text-[11px] tabular-nums mt-1 ${muted}`}>
+              {passportStats.goalCountdown.daysRemaining !== null
+                ? `${formatGoalRemainingLabel(passportStats.goalCountdown.daysRemaining)} (${formatShortDateBr(passportStats.goalCountdown.targetDate)})`
+                : 'Objetivo contínuo'}
+            </p>
           </div>
-          <div className="bg-emerald-50 p-3 rounded-2xl text-emerald-600">
+          <div className="bg-amber-500/10 p-3 rounded-2xl text-amber-600 dark:text-amber-400 shrink-0">
             <Trophy className="w-6 h-6" />
           </div>
         </div>
       </div>
 
-      {/* NOVO: Painel Avançado de Energia, Prontidão & Evolução Física */}
+      {/* Metas de Consistência (Semana & Mês) */}
       {activeAthlete && (
-        <div className="bg-white p-6 md:p-8 rounded-[2.5rem] border border-slate-100 shadow-sm space-y-6">
-          {/* Topo do Painel com Bateria Corporal e Resumo de Energia */}
-          <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 pb-4 border-b border-slate-100">
+        <section className={`p-5 sm:p-6 rounded-3xl border shadow-sm space-y-4 ${surface}`}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <div className="flex items-center gap-2">
-                <span className="p-2 rounded-xl bg-emerald-500/10 text-emerald-600">
-                  <BatteryCharging className="w-5 h-5" />
+              <h2 className="text-sm sm:text-base font-black tracking-tight flex items-center gap-2">
+                <Target className="w-4 h-4 text-emerald-500" /> Metas de Consistência
+              </h2>
+              <p className={`text-xs mt-0.5 ${muted}`}>{consistencyGoals.statusLabel}</p>
+            </div>
+            <Link
+              to="/progress"
+              className="text-xs font-bold text-emerald-600 dark:text-emerald-400 hover:underline flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              Ver Meu Progresso <ChevronRight className="w-3.5 h-3.5" />
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className={`p-4 rounded-2xl border space-y-2 ${subtleCard}`}>
+              <div className="flex items-center justify-between text-xs font-bold">
+                <span>Semana Atual</span>
+                <span className="tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {consistencyGoals.weekly.completedKm.toFixed(1)}
+                  {consistencyGoals.weekly.plannedKm > 0 ? ` / ${consistencyGoals.weekly.plannedKm.toFixed(1)} km` : ' km'}
                 </span>
-                <h2 className="text-xl font-black text-slate-800 uppercase italic tracking-tight">
-                  Nível de Energia & Evolução Física
-                </h2>
               </div>
-              <p className="text-xs text-slate-500 font-medium mt-1">
-                Integração fisiológica entre Carga de Treinos (CTL/ATL/TSB/ACWR) e o Novo Modelo de Prontidão Holística do Atleta.
-              </p>
-            </div>
-            
-            {/* Medidor de Bateria Corporal do Atleta */}
-            <div className={`w-full lg:w-auto p-3.5 px-5 rounded-2xl border flex items-center justify-between lg:justify-end gap-4 ${energyLevelData.bgColor}`}>
-              <div className="flex items-center gap-3">
-                <div className="relative flex items-center justify-center w-10 h-8 shrink-0">
-                  <Battery className="w-7 h-7 text-slate-700" />
-                  <span className="absolute inset-0 flex items-center justify-center text-[10px] font-black text-slate-900">
-                    {energyLevelData.score}%
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[9px] font-black uppercase tracking-wider text-slate-500 block">
-                    Bateria Corporal Estimada
-                  </span>
-                  <span className={`text-xs font-black uppercase ${energyLevelData.textColor}`}>
-                    {energyLevelData.label}
-                  </span>
-                </div>
+              <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-emerald-500 rounded-full transition-all"
+                  style={{
+                    width: `${
+                      consistencyGoals.weekly.plannedKm > 0
+                        ? consistencyGoals.weekly.kmPct
+                        : consistencyGoals.weekly.sessionsPct
+                    }%`,
+                  }}
+                />
               </div>
-              <div className="h-8 w-px bg-slate-200 hidden sm:block" />
-              {currentStress && (
-                <div className="text-right hidden sm:block">
-                  <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 block">
-                    Estado Fisiológico
-                  </span>
-                  <span className="text-xs font-extrabold text-slate-700">
-                    {getTsbZoneInfo(currentStress.tsb).name.split(' (')[0]}
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* 4 Cartões de Evolução Física: Condicionamento, Cansaço, Prontidão (TSB) e Razão ACWR */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {/* 1. CTL - Condicionamento Crônico */}
-            <div className="bg-blue-50/60 p-5 rounded-2xl border border-blue-100 flex flex-col justify-between space-y-3">
-              <div className="flex items-start justify-between">
-                <div>
-                  <span className="text-[9.5px] font-black text-blue-600 uppercase tracking-widest">1. Condicionamento (CTL)</span>
-                  <h3 className="text-2xl font-black text-blue-950 mt-0.5">{currentStress ? Math.round(currentStress.ctl) : '0'} <span className="text-xs font-bold text-blue-600">pts</span></h3>
-                </div>
-                <div className="bg-blue-500/10 p-2 rounded-xl text-blue-600">
-                  <TrendingUp className="w-4 h-4" />
-                </div>
-              </div>
-              <p className="text-[11px] text-slate-600 leading-snug font-medium">
-                Carga crônica de 42 dias. Representa sua base aeróbia acumulada e capacidade de suportar volume.
+              <p className={`text-[11px] tabular-nums ${muted}`}>
+                {consistencyGoals.weekly.completedSessions}
+                {consistencyGoals.weekly.plannedSessions > 0
+                  ? ` de ${consistencyGoals.weekly.plannedSessions} sessões`
+                  : ' sessões concluídas'}
+                {consistencyGoals.weekly.plannedKm > 0 ? ` · ${consistencyGoals.weekly.kmPct}% concluído` : ''}
               </p>
             </div>
 
-            {/* 2. ATL - Fadiga Aguda */}
-            <div className="bg-rose-50/60 p-5 rounded-2xl border border-rose-100 flex flex-col justify-between space-y-3">
-              <div className="flex items-start justify-between">
-                <div>
-                  <span className="text-[9.5px] font-black text-rose-600 uppercase tracking-widest">2. Fadiga Aguda (ATL)</span>
-                  <h3 className="text-2xl font-black text-rose-950 mt-0.5">{currentStress ? Math.round(currentStress.atl) : '0'} <span className="text-xs font-bold text-rose-600">pts</span></h3>
-                </div>
-                <div className="bg-rose-500/10 p-2 rounded-xl text-rose-600">
-                  <Flame className="w-4 h-4" />
-                </div>
-              </div>
-              <p className="text-[11px] text-slate-600 leading-snug font-medium">
-                Cansaço agudo dos últimos 7 dias. Sobe com treinos longos e tiros; gera o estímulo para a supercompensação.
-              </p>
-            </div>
-
-            {/* 3. TSB - Frescor / Forma Fisiológica */}
-            <div className="bg-emerald-50/60 p-5 rounded-2xl border border-emerald-100 flex flex-col justify-between space-y-3">
-              <div className="flex items-start justify-between">
-                <div>
-                  <span className="text-[9.5px] font-black text-emerald-700 uppercase tracking-widest">3. Frescor / Forma (TSB)</span>
-                  <h3 className={`text-2xl font-black mt-0.5 ${currentStress && currentStress.tsb < 0 ? 'text-amber-700' : 'text-emerald-800'}`}>
-                    {currentStress ? (currentStress.tsb > 0 ? `+${Math.round(currentStress.tsb)}` : Math.round(currentStress.tsb)) : '0'} <span className="text-xs font-bold text-emerald-600">pts</span>
-                  </h3>
-                </div>
-                <div className="bg-emerald-500/10 p-2 rounded-xl text-emerald-600">
-                  <Zap className="w-4 h-4" />
-                </div>
-              </div>
-              <p className="text-[11px] text-slate-600 leading-snug font-medium">
-                Diferença CTL - ATL. Valores positivos indicam pernas descansadas; valores negativos indicam carga produtiva de treino.
-              </p>
-            </div>
-
-            {/* 4. ACWR - Acute:Chronic Workload Ratio (Tim Gabbett) */}
-            <div className="bg-amber-50/60 p-5 rounded-2xl border border-amber-100 flex flex-col justify-between space-y-3">
-              <div className="flex items-start justify-between">
-                <div>
-                  <span className="text-[9.5px] font-black text-amber-700 uppercase tracking-widest">4. Razão de Carga (ACWR)</span>
-                  <h3 className="text-2xl font-black text-amber-950 mt-0.5">{acwrData.formatted} <span className="text-xs font-bold text-amber-600">ratio</span></h3>
-                </div>
-                <div className="bg-amber-500/10 p-2 rounded-xl text-amber-600">
-                  <ShieldCheck className="w-4 h-4" />
-                </div>
-              </div>
-              <div className="space-y-1">
-                <span className={`inline-block px-2 py-0.5 rounded text-[9.5px] font-black uppercase ${acwrData.badgeColor}`}>
-                  {acwrData.label.split(' (')[0]}
+            <div className={`p-4 rounded-2xl border space-y-2 ${subtleCard}`}>
+              <div className="flex items-center justify-between text-xs font-bold">
+                <span className="capitalize">Mês de {consistencyGoals.monthly.monthLabel}</span>
+                <span className="tabular-nums text-sky-600 dark:text-sky-400">
+                  {consistencyGoals.monthly.completedKm.toFixed(1)}
+                  {consistencyGoals.monthly.plannedKm > 0 ? ` / ${consistencyGoals.monthly.plannedKm.toFixed(1)} km` : ' km'}
                 </span>
-                <p className="text-[10.5px] text-slate-600 leading-tight font-medium">
-                  {acwrData.desc}
-                </p>
               </div>
+              <div className="w-full h-2.5 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-sky-500 rounded-full transition-all"
+                  style={{
+                    width: `${
+                      consistencyGoals.monthly.plannedKm > 0
+                        ? consistencyGoals.monthly.kmPct
+                        : consistencyGoals.monthly.sessionsPct
+                    }%`,
+                  }}
+                />
+              </div>
+              <p className={`text-[11px] tabular-nums ${muted}`}>
+                {consistencyGoals.monthly.completedSessions}
+                {consistencyGoals.monthly.plannedSessions > 0
+                  ? ` de ${consistencyGoals.monthly.plannedSessions} sessões`
+                  : ' sessões concluídas'}
+                {consistencyGoals.monthly.plannedKm > 0 ? ` · ${consistencyGoals.monthly.kmPct}% concluído` : ''}
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Fidelidade de Zona / Ritmo + Diagnóstico IA */}
+      {activeAthlete && (
+        <div className={`p-5 sm:p-6 rounded-3xl border shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 ${surface}`}>
+          <div className="flex items-start gap-3.5 min-w-0">
+            <div className="bg-teal-500/10 p-3 rounded-2xl text-teal-600 dark:text-teal-400 shrink-0">
+              <Gauge className="w-6 h-6" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-black">Fidelidade às Zonas de Ritmo</h2>
+                {zoneAdherence.adherencePct !== null && (
+                  <span className="text-xs font-black tabular-nums text-emerald-600 dark:text-emerald-400">
+                    · {zoneAdherence.adherencePct}% no alvo
+                  </span>
+                )}
+              </div>
+              <p className="text-xs font-bold mt-1">{zoneAdherence.headline}</p>
+              <p className={`text-xs mt-0.5 ${muted}`}>{zoneAdherence.detail}</p>
             </div>
           </div>
 
-          {/* Resumo dos Pilares de Prontidão Preenchidos pelo Atleta */}
-          {activeAthlete.lastReadiness && (
-            <div className="p-5 rounded-3xl bg-slate-50 border border-slate-200/80 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-sm">📋</span>
-                  <h3 className="text-xs font-black text-slate-800 uppercase tracking-wider">
-                    Check-in Diário de Prontidão do Atleta ({activeAthlete.lastReadiness.date.split('-').slice(1).reverse().join('/')})
-                  </h3>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-black uppercase text-slate-500">Score de Prontidão:</span>
-                  <span className="px-2.5 py-0.5 rounded-lg bg-emerald-600 text-white font-black font-mono text-xs shadow-sm">
-                    {activeAthlete.lastReadiness.readinessScore}%
-                  </span>
-                </div>
-              </div>
-
-              {/* Grid com Todos os Pilares de Saúde e Prontidão */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 pt-1">
-                {/* Sono & Horas */}
-                <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
-                  <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 block flex items-center gap-1">
-                    <Moon className="w-3 h-3 text-indigo-500" /> Sono & Descanso
-                  </span>
-                  <p className="text-sm font-black text-slate-800 mt-1">
-                    {activeAthlete.lastReadiness.sleepScore}/10
-                  </p>
-                  <span className="text-[10px] font-bold text-slate-500">
-                    {activeAthlete.lastReadiness.sleepHours ? `${activeAthlete.lastReadiness.sleepHours}h dormidas` : 'Qualidade'}
-                  </span>
-                </div>
-
-                {/* Dores Musculares / DOMS + Região Anatômica */}
-                <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
-                  <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 block flex items-center gap-1">
-                    <AlertTriangle className="w-3 h-3 text-amber-500" /> Dor Muscular
-                  </span>
-                  <p className="text-sm font-black text-slate-800 mt-1">
-                    {activeAthlete.lastReadiness.sorenessScore}/10
-                  </p>
-                  <span className="text-[10px] font-bold text-amber-700 truncate block">
-                    {activeAthlete.lastReadiness.sorenessLocation || (activeAthlete.lastReadiness.sorenessScore > 3 ? 'Geral' : 'Sem dores')}
-                  </span>
-                </div>
-
-                {/* Estresse / Fadiga Mental */}
-                <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
-                  <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 block flex items-center gap-1">
-                    <Brain className="w-3 h-3 text-purple-500" /> Estresse Mental
-                  </span>
-                  <p className="text-sm font-black text-slate-800 mt-1">
-                    {activeAthlete.lastReadiness.stressScore}/10
-                  </p>
-                  <span className="text-[10px] font-bold text-slate-500">
-                    {activeAthlete.lastReadiness.stressScore <= 3 ? 'Tranquilo' : activeAthlete.lastReadiness.stressScore <= 6 ? 'Moderado' : 'Estressado'}
-                  </span>
-                </div>
-
-                {/* Humor & Motivação */}
-                <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
-                  <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 block flex items-center gap-1">
-                    <Smile className="w-3 h-3 text-teal-500" /> Motivação
-                  </span>
-                  <p className="text-sm font-black text-slate-800 mt-1">
-                    {activeAthlete.lastReadiness.moodScore}/10
-                  </p>
-                  <span className="text-[10px] font-bold text-teal-700">
-                    {activeAthlete.lastReadiness.moodScore >= 8 ? 'Foco Máximo' : activeAthlete.lastReadiness.moodScore >= 5 ? 'Disposto' : 'Desanimado'}
-                  </span>
-                </div>
-
-                {/* Hidratação Corporal */}
-                <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
-                  <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 block flex items-center gap-1">
-                    <Droplets className="w-3 h-3 text-cyan-500" /> Hidratação
-                  </span>
-                  <p className="text-sm font-black text-slate-800 mt-1">
-                    {activeAthlete.lastReadiness.hydrationScore !== undefined ? `${activeAthlete.lastReadiness.hydrationScore}/10` : '8/10'}
-                  </p>
-                  <span className="text-[10px] font-bold text-cyan-700">
-                    {(activeAthlete.lastReadiness.hydrationScore ?? 8) >= 8 ? 'Hidratado' : 'Atenção hídrica'}
-                  </span>
-                </div>
-
-                {/* Frequência Cardíaca de Repouso */}
-                <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-xs">
-                  <span className="text-[9px] font-black uppercase tracking-wider text-slate-400 block flex items-center gap-1">
-                    <Heart className="w-3 h-3 text-rose-500" /> FC Repouso
-                  </span>
-                  <p className="text-sm font-black text-slate-800 mt-1">
-                    {activeAthlete.lastReadiness.restingHeartRate ? `${activeAthlete.lastReadiness.restingHeartRate} bpm` : '-- bpm'}
-                  </p>
-                  <span className="text-[10px] font-bold text-rose-700">
-                    {activeAthlete.lastReadiness.restingHeartRate ? 'Matinal' : 'Não reportado'}
-                  </span>
-                </div>
-              </div>
-
-              {/* Informações Complementares (Mulher Atleta / PSE Pré-Treino) */}
-              {activeAthlete.lastReadiness.pse !== undefined && (
-                <div className="flex flex-wrap gap-2 pt-2 border-t border-slate-200/60 text-xs">
-                  {activeAthlete.lastReadiness.pse !== undefined && (
-                    <span className="px-3 py-1 rounded-xl bg-emerald-100 text-emerald-900 font-bold flex items-center gap-1.5">
-                      <span>⚡</span>
-                      <span>PSE Pré-Treino Reportado: <strong>{activeAthlete.lastReadiness.pse}/10</strong></span>
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {activeAthlete.gender==='female'&&<MenstrualReadinessSummary value={activeAthlete.lastReadiness||{}} date={activeAthlete.lastReadiness?.date} showEmpty/>}
-
-          {/* Confronto de Coerência: Fisiologia vs Percepção do Atleta */}
-          {readinessConfrontation && (
-            <div className={`p-6 rounded-3xl border ${
-              readinessConfrontation.status === 'success' ? 'bg-emerald-50/40 border-emerald-500/20 text-slate-800' :
-              readinessConfrontation.status === 'warning' ? 'bg-amber-50/40 border-amber-500/20 text-slate-800' :
-              readinessConfrontation.status === 'alert' ? 'bg-rose-50/40 border-rose-500/20 text-slate-800' :
-              'bg-slate-50 border-slate-200 text-slate-800'
-            } space-y-4`}>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <span className={`px-2.5 py-0.5 rounded-lg text-[9px] font-black uppercase tracking-wider ${
-                    readinessConfrontation.status === 'success' ? 'bg-emerald-100 text-emerald-800' :
-                    readinessConfrontation.status === 'warning' ? 'bg-amber-100 text-amber-800' :
-                    readinessConfrontation.status === 'alert' ? 'bg-rose-100 text-rose-800' :
-                    'bg-slate-100 text-slate-800'
-                  }`}>
-                    Confronto de Coerência (Fisiologia vs Percepção)
-                  </span>
-                  <div className="group relative cursor-help">
-                    <Info className="w-3.5 h-3.5 text-slate-400" />
-                    <div className="absolute bottom-full right-0 mb-2 w-56 max-w-[calc(100vw-3rem)] bg-slate-900 text-white text-[9.5px] font-bold p-3 rounded-xl opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none z-50 shadow-xl leading-relaxed">
-                      Cruza os dados matemáticos do modelo de estresse de Banister (CTL/ATL/TSB) com a autopercepção subjetiva de prontidão do atleta.
-                    </div>
-                  </div>
-                </div>
-                
-                <div className="flex items-center gap-2 text-xs font-black text-slate-600">
-                  <span>Prontidão Declarada pelo Atleta:</span>
-                  <span className="px-2.5 py-1 bg-white rounded-xl border border-slate-200 shadow-xs flex items-center gap-1">
-                    {activeAthlete.lastReadiness ? (
-                      <>
-                        <span className="font-extrabold text-emerald-600 italic">{activeAthlete.lastReadiness.readinessScore}%</span>
-                        <span className="text-slate-300">|</span>
-                        <span>
-                          {activeAthlete.lastReadiness.readinessScore >= 80 ? '⚡ Pronto' :
-                           activeAthlete.lastReadiness.readinessScore >= 50 ? '🧘 Em Recuperação' : '😴 Fadigado'}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        {readinessConfrontation.subjective === 'fatigued' ? '😴 Fadigado' :
-                         readinessConfrontation.subjective === 'recovering' ? '🧘 Em Recuperação' : '⚡ Pronto para Correr'}
-                      </>
-                    )}
-                  </span>
-                </div>
-              </div>
-
-              <div className="bg-white/90 backdrop-blur-sm p-4 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
-                <div>
-                  <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5">
-                    {readinessConfrontation.status === 'success' ? <CheckCircle className="w-4 h-4 text-emerald-500" /> :
-                     readinessConfrontation.status === 'alert' ? <AlertTriangle className="w-4 h-4 text-rose-500" /> :
-                     <Info className="w-4 h-4 text-amber-500" />}
-                    {readinessConfrontation.title}
-                  </h4>
-                  <p className="text-xs text-slate-600 font-medium leading-relaxed mt-1">
-                    {readinessConfrontation.analysis}
-                  </p>
-                </div>
-
-                <div className="border-t border-slate-100 pt-3">
-                  <span className="text-[9px] font-black uppercase text-slate-400 tracking-wider">Recomendação Técnica Integrada:</span>
-                  <p className="text-xs text-slate-800 font-bold leading-relaxed mt-0.5">
-                    {readinessConfrontation.recommendation}
-                  </p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Gráficos de Evolução Física com Alternância de Abas (Stress Model vs Prontidão Holística) */}
-          <div className={`border rounded-3xl p-5 space-y-4 transition-all ${
-            isLight ? 'border-slate-200 bg-slate-50/60' : 'border-slate-800 bg-slate-900'
-          }`}>
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-              <div>
-                <h3 className={`text-xs font-black uppercase tracking-widest flex items-center gap-1.5 ${
-                  isLight ? 'text-slate-800' : 'text-white'
-                }`}>
-                  <TrendingUp className="w-4 h-4 text-emerald-500" /> Evolução Gráfica de Performance & Prontidão
-                </h3>
-                <p className={`text-[11px] font-semibold mt-0.5 ${
-                  isLight ? 'text-slate-600' : 'text-slate-200'
-                }`}>
-                  {activeEvolutionChartTab === 'stress' 
-                    ? 'Acompanhamento do Condicionamento (CTL), Cansaço (ATL) e Frescor (TSB)'
-                    : 'Histórico diário de Scores de Prontidão (0-100%) e Horas de Sono'}
-                </p>
-              </div>
-
-              {/* Botões de Alternância de Gráfico */}
-              <div className={`flex items-center gap-1 p-1 rounded-xl border ${
-                isLight ? 'bg-white border-slate-200' : 'bg-slate-800 border-slate-700'
-              }`}>
-                <button
-                  type="button"
-                  onClick={() => setActiveEvolutionChartTab('stress')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
-                    activeEvolutionChartTab === 'stress'
-                      ? (isLight ? 'bg-slate-900 text-white shadow-xs' : 'bg-emerald-500 text-slate-950 shadow-xs')
-                      : (isLight ? 'text-slate-700 hover:text-slate-950' : 'text-slate-200 hover:text-white')
-                  }`}
-                >
-                  Fisiologia & Carga
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveEvolutionChartTab('readiness')}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-black transition-all cursor-pointer ${
-                    activeEvolutionChartTab === 'readiness'
-                      ? (isLight ? 'bg-emerald-600 text-white shadow-xs' : 'bg-emerald-500 text-slate-950 shadow-xs')
-                      : (isLight ? 'text-slate-700 hover:text-slate-950' : 'text-slate-200 hover:text-white')
-                  }`}
-                >
-                  Histórico de Prontidão
-                </button>
-              </div>
-            </div>
-
-            <div style={{ height: 320, width: '100%', minWidth: 0 }}>
-              {activeEvolutionChartTab === 'stress' ? (
-                stressTimeline.length > 0 ? (
-                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                    <AreaChart data={stressTimeline} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                      <defs>
-                        <linearGradient id="colorCtl" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.25}/>
-                          <stop offset="95%" stopColor="#3b82f6" stopOpacity={0.0}/>
-                        </linearGradient>
-                        <linearGradient id="colorAtl" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#ef4444" stopOpacity={0.25}/>
-                          <stop offset="95%" stopColor="#ef4444" stopOpacity={0.0}/>
-                        </linearGradient>
-                        <linearGradient id="colorTsb" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#10b981" stopOpacity={0.25}/>
-                          <stop offset="95%" stopColor="#10b981" stopOpacity={0.0}/>
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={isLight ? '#cbd5e1' : '#334155'} />
-                      <XAxis 
-                        dataKey="dateStr" 
-                        axisLine={false} 
-                        tickLine={false} 
-                        tick={{fill: isLight ? '#1e293b' : '#ffffff', fontSize: 10, fontWeight: 800}} 
-                      />
-                      <YAxis 
-                        axisLine={false} 
-                        tickLine={false} 
-                        tick={{fill: isLight ? '#334155' : '#e2e8f0', fontSize: 10, fontWeight: 700}} 
-                      />
-                      <Tooltip 
-                        contentStyle={{
-                          backgroundColor: isLight ? '#ffffff' : '#0f172a',
-                          borderRadius: '16px',
-                          border: isLight ? '1px solid #e2e8f0' : '1px solid #334155',
-                          boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.25)',
-                          color: isLight ? '#0f172a' : '#f8fafc',
-                          fontWeight: 700
-                        }}
-                        labelStyle={{ color: isLight ? '#0f172a' : '#ffffff', fontWeight: 900 }}
-                      />
-                      <Legend iconType="circle" wrapperStyle={{ fontSize: '11px', fontWeight: '800', textTransform: 'uppercase', color: isLight ? '#1e293b' : '#f1f5f9', marginTop: '10px' }} />
-                      <ReferenceLine y={0} stroke={isLight ? '#94a3b8' : '#475569'} strokeWidth={1.5} />
-                      
-                      <Area 
-                        type="monotone" 
-                        dataKey="ctl" 
-                        name="Condicionamento Físico (CTL)" 
-                        stroke="#3b82f6" 
-                        strokeWidth={2.5} 
-                        fillOpacity={1} 
-                        fill="url(#colorCtl)" 
-                      />
-                      <Area 
-                        type="monotone" 
-                        dataKey="atl" 
-                        name="Cansaço Acumulado (ATL)" 
-                        stroke="#ef4444" 
-                        strokeWidth={2} 
-                        fillOpacity={1} 
-                        fill="url(#colorAtl)" 
-                      />
-                      <Area 
-                        type="monotone" 
-                        dataKey="tsb" 
-                        name="Frescor / Prontidão (TSB)" 
-                        stroke="#10b981" 
-                        strokeWidth={2} 
-                        fillOpacity={0.15} 
-                        fill="url(#colorTsb)" 
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                ) : (
-                  <div className={`h-full flex flex-col items-center justify-center italic text-xs ${
-                    isLight ? 'text-slate-500' : 'text-slate-300'
-                  }`}>
-                    Aguardando registros de treinos concluídos com PSE e feedback para mapear evolução de carga...
-                  </div>
-                )
-              ) : (
-                readinessHistoryTimeline.length > 0 ? (
-                  <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-                    <AreaChart data={readinessHistoryTimeline} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                      <defs>
-                        <linearGradient id="colorReadiness" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#10b981" stopOpacity={0.3}/>
-                          <stop offset="95%" stopColor="#10b981" stopOpacity={0.0}/>
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={isLight ? '#cbd5e1' : '#334155'} />
-                      <XAxis 
-                        dataKey="dateStr" 
-                        axisLine={false} 
-                        tickLine={false} 
-                        tick={{fill: isLight ? '#1e293b' : '#ffffff', fontSize: 10, fontWeight: 800}} 
-                      />
-                      <YAxis 
-                        domain={[0, 100]}
-                        axisLine={false} 
-                        tickLine={false} 
-                        tick={{fill: isLight ? '#334155' : '#e2e8f0', fontSize: 10, fontWeight: 700}} 
-                      />
-                      <Tooltip 
-                        contentStyle={{
-                          backgroundColor: isLight ? '#ffffff' : '#0f172a',
-                          borderRadius: '16px',
-                          border: isLight ? '1px solid #e2e8f0' : '1px solid #334155',
-                          boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.25)',
-                          color: isLight ? '#0f172a' : '#f8fafc',
-                          fontWeight: 700
-                        }}
-                        labelStyle={{ color: isLight ? '#0f172a' : '#ffffff', fontWeight: 900 }}
-                      />
-                      <Legend iconType="circle" wrapperStyle={{ fontSize: '11px', fontWeight: '800', textTransform: 'uppercase', color: isLight ? '#1e293b' : '#f1f5f9', marginTop: '10px' }} />
-                      <ReferenceLine y={70} stroke="#10b981" strokeDasharray="3 3" label={{ value: 'Zona Pronta (70%)', fill: isLight ? '#047857' : '#34d399', fontSize: 10, fontWeight: 800 }} />
-                      <ReferenceLine y={40} stroke="#f59e0b" strokeDasharray="3 3" label={{ value: 'Zona Atenção (40%)', fill: isLight ? '#b45309' : '#fbbf24', fontSize: 10, fontWeight: 800 }} />
-                      
-                      <Area 
-                        type="monotone" 
-                        dataKey="readinessScore" 
-                        name="Prontidão Geral (%)" 
-                        stroke="#10b981" 
-                        strokeWidth={3} 
-                        fillOpacity={1} 
-                        fill="url(#colorReadiness)" 
-                      />
-                      <Line 
-                        type="monotone" 
-                        dataKey="mood" 
-                        name="Humor / Motivação (x10)" 
-                        stroke="#06b6d4" 
-                        strokeWidth={2} 
-                        dot={false}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                ) : (
-                  <div className={`h-full flex flex-col items-center justify-center italic text-xs ${
-                    isLight ? 'text-slate-500' : 'text-slate-300'
-                  }`}>
-                    Nenhum check-in diário de prontidão preenchido ainda pelo atleta no portal.
-                  </div>
-                )
-              )}
-            </div>
-          </div>
-
-          {/* Análise de Variáveis Adicionais & Recomendações do Treinador */}
-          <div className="p-4 rounded-2xl bg-slate-900 text-white space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-emerald-400" />
-                <h4 className="text-xs font-black uppercase tracking-wider text-emerald-400">
-                  Análise Técnica: Variáveis Fisiológicas Adicionais & Métricas
-                </h4>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowAdditionalMetricsInfo(!showAdditionalMetricsInfo)}
-                className="text-[10px] font-bold text-slate-300 hover:text-white underline cursor-pointer"
-              >
-                {showAdditionalMetricsInfo ? 'Ocultar detalhes' : 'Ver variáveis recomendadas'}
-              </button>
-            </div>
-
-            {showAdditionalMetricsInfo && (
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 text-xs border-t border-white/10 animate-fade-in">
-                <div className="bg-white/5 p-3 rounded-xl border border-white/10 space-y-1">
-                  <span className="font-black text-teal-300 block text-[11px]">❤️ FC de Repouso e VFC (HRV)</span>
-                  <p className="text-[10.5px] text-slate-300 leading-relaxed font-medium">
-                    A Variabilidade da Frequência Cardíaca (VFC/rMSSD) e a FC basal refletem a atividade parassimpática autônoma. Quedas bruscas de VFC antecedem lesões por overtraining.
-                  </p>
-                </div>
-                <div className="bg-white/5 p-3 rounded-xl border border-white/10 space-y-1">
-                  <span className="font-black text-cyan-300 block text-[11px]">💧 Hidratação e Termorregulação</span>
-                  <p className="text-[10.5px] text-slate-300 leading-relaxed font-medium">
-                    A desidratação eleva o estresse cardiovascular em até 10 bpm na mesma velocidade de corrida, distorcendo a percepção subjetiva de esforço (PSE).
-                  </p>
-                </div>
-                <div className="bg-white/5 p-3 rounded-xl border border-white/10 space-y-1">
-                  <span className="font-black text-purple-300 block text-[11px]">🌸 Ciclo Menstrual & Variação Térmica</span>
-                  <p className="text-[10.5px] text-slate-300 leading-relaxed font-medium">
-                    Na fase lútea tardia, o aumento de progesterona eleva a temperatura basal e a fadiga central, exigindo ajustes nos treinos em dias de calor.
-                  </p>
-                </div>
-              </div>
-            )}
-          </div>
+          <Link
+            to="/assessments"
+            className={`min-h-[44px] px-4 py-2.5 rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+              isLight
+                ? 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                : 'border-slate-700 text-slate-200 hover:bg-slate-800'
+            }`}
+          >
+            Ver Minhas Zonas <ChevronRight className="w-3.5 h-3.5" />
+          </Link>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <div className="lg:col-span-2 space-y-8">
-          <div className={`p-6 rounded-[2rem] shadow-sm border transition-all ${
-            isLight ? 'bg-white border-slate-100' : 'bg-slate-900 border-slate-800'
-          }`}>
-            <h2 className={`text-xl font-black flex items-center gap-2 uppercase italic tracking-tighter mb-6 ${
-              isLight ? 'text-slate-800' : 'text-white'
-            }`}>
+      {activeAthlete && (
+        <AIPerformanceHub
+          athlete={activeAthlete}
+          isAnalyzing={isAnalyzing}
+          onAnalyze={handleAIAnalysis}
+          canAnalyze={userRole === 'coach'}
+          unifiedReadinessScore={unifiedReadiness.score}
+        />
+      )}
+
+      {/* Pilares de Prontidão & Check-in Diário (limpo e honesto) */}
+      {activeAthlete?.lastReadiness && (
+        <section className={`p-6 rounded-3xl border shadow-sm space-y-4 ${surface}`}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-black tracking-tight">
+                Último Check-in de Bem-Estar ({formatShortDateBr(activeAthlete.lastReadiness.date)})
+              </h2>
+              <p className={`text-xs mt-0.5 ${muted}`}>
+                Autopercepção diária usada para ajustar sua prontidão e proteger sua recuperação
+              </p>
+            </div>
+            <div className="text-xs font-bold tabular-nums">
+              Nota do check-in:{' '}
+              <span className="text-emerald-600 dark:text-emerald-400 font-black">
+                {activeAthlete.lastReadiness.readinessScore}%
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className={`p-3.5 rounded-2xl border ${subtleCard}`}>
+              <span className={`text-[11px] font-bold flex items-center gap-1 ${muted}`}>
+                <Moon className="w-3.5 h-3.5 text-indigo-500" /> Sono
+              </span>
+              <p className="text-lg font-black tabular-nums mt-1">
+                {activeAthlete.lastReadiness.sleepScore}/10
+              </p>
+              <span className={`text-[11px] tabular-nums ${muted}`}>
+                {activeAthlete.lastReadiness.sleepHours
+                  ? `${activeAthlete.lastReadiness.sleepHours}h dormidas`
+                  : 'Qualidade'}
+              </span>
+            </div>
+
+            <div className={`p-3.5 rounded-2xl border ${subtleCard}`}>
+              <span className={`text-[11px] font-bold flex items-center gap-1 ${muted}`}>
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-500" /> Dor Muscular
+              </span>
+              <p className="text-lg font-black tabular-nums mt-1">
+                {activeAthlete.lastReadiness.sorenessScore}/10
+              </p>
+              <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 truncate block">
+                {activeAthlete.lastReadiness.sorenessLocation &&
+                activeAthlete.lastReadiness.sorenessLocation !== 'none'
+                  ? activeAthlete.lastReadiness.sorenessLocation
+                  : activeAthlete.lastReadiness.sorenessScore > 3
+                  ? 'Desconforto geral'
+                  : 'Sem dores'}
+              </span>
+            </div>
+
+            <div className={`p-3.5 rounded-2xl border ${subtleCard}`}>
+              <span className={`text-[11px] font-bold flex items-center gap-1 ${muted}`}>
+                <Brain className="w-3.5 h-3.5 text-purple-500" /> Estresse / Fadiga
+              </span>
+              <p className="text-lg font-black tabular-nums mt-1">
+                {activeAthlete.lastReadiness.stressScore}/10
+              </p>
+              <span className={`text-[11px] ${muted}`}>
+                {activeAthlete.lastReadiness.stressScore <= 3
+                  ? 'Leve / Tranquilo'
+                  : activeAthlete.lastReadiness.stressScore <= 6
+                  ? 'Moderado'
+                  : 'Elevado'}
+              </span>
+            </div>
+
+            <div className={`p-3.5 rounded-2xl border ${subtleCard}`}>
+              <span className={`text-[11px] font-bold flex items-center gap-1 ${muted}`}>
+                <Smile className="w-3.5 h-3.5 text-teal-500" /> Motivação
+              </span>
+              <p className="text-lg font-black tabular-nums mt-1">
+                {activeAthlete.lastReadiness.moodScore}/10
+              </p>
+              <span className="text-[11px] font-semibold text-teal-600 dark:text-teal-400">
+                {activeAthlete.lastReadiness.moodScore >= 8
+                  ? 'Foco alto'
+                  : activeAthlete.lastReadiness.moodScore >= 5
+                  ? 'Disposto'
+                  : 'Desanimado'}
+              </span>
+            </div>
+
+            <div className={`p-3.5 rounded-2xl border ${subtleCard}`}>
+              <span className={`text-[11px] font-bold flex items-center gap-1 ${muted}`}>
+                <Droplets className="w-3.5 h-3.5 text-cyan-500" /> Hidratação
+              </span>
+              <p className="text-lg font-black tabular-nums mt-1">
+                {activeAthlete.lastReadiness.hydrationScore !== undefined
+                  ? `${activeAthlete.lastReadiness.hydrationScore}/10`
+                  : '--'}
+              </p>
+              <span className={`text-[11px] ${muted}`}>
+                {activeAthlete.lastReadiness.hydrationScore === undefined
+                  ? 'Não informado'
+                  : activeAthlete.lastReadiness.hydrationScore >= 8
+                  ? 'Bem hidratado'
+                  : 'Atenção hídrica'}
+              </span>
+            </div>
+
+            <div className={`p-3.5 rounded-2xl border ${subtleCard}`}>
+              <span className={`text-[11px] font-bold flex items-center gap-1 ${muted}`}>
+                <Heart className="w-3.5 h-3.5 text-rose-500" /> FC Repouso
+              </span>
+              <p className="text-lg font-black tabular-nums mt-1">
+                {activeAthlete.lastReadiness.restingHeartRate
+                  ? `${activeAthlete.lastReadiness.restingHeartRate} bpm`
+                  : '--'}
+              </p>
+              <span className={`text-[11px] tabular-nums ${muted}`}>
+                {unifiedReadiness.restingHr.baselineAvg
+                  ? `Média: ${unifiedReadiness.restingHr.baselineAvg} bpm`
+                  : 'Não informado'}
+              </span>
+            </div>
+          </div>
+
+          {activeAthlete.gender === 'female' && (
+            <MenstrualReadinessSummary
+              value={activeAthlete.lastReadiness || {}}
+              date={activeAthlete.lastReadiness?.date}
+              showEmpty
+            />
+          )}
+        </section>
+      )}
+
+      {/* Seção Avançada de Fisiologia (Recolhida por padrão para o Aluno, Aberta para o Treinador) */}
+      {activeAthlete && (
+        <section className={`p-6 rounded-3xl border shadow-sm space-y-5 ${surface}`}>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-black tracking-tight flex items-center gap-2">
+                <TrendingUp className="w-4 h-4 text-emerald-500" /> Ciência da Carga (CTL, ATL, TSB e ACWR)
+              </h2>
+              <p className={`text-xs mt-0.5 ${muted}`}>
+                Estado atual: <strong className={isLight ? 'text-slate-900' : 'text-white'}>{getTsbZoneInfo(currentStress?.tsb ?? 0).name}</strong> · ACWR {acwrData.formatted} ({acwrData.label.split(' (')[0]})
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowAdvancedPhysiology((prev) => !prev)}
+              className={`min-h-[44px] px-4 py-2 rounded-xl border font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                isLight
+                  ? 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                  : 'border-slate-700 text-slate-200 hover:bg-slate-800'
+              }`}
+            >
+              {showAdvancedPhysiology ? (
+                <>
+                  Ocultar detalhes <ChevronUp className="w-4 h-4" />
+                </>
+              ) : (
+                <>
+                  Ver métricas avançadas <ChevronDown className="w-4 h-4" />
+                </>
+              )}
+            </button>
+          </div>
+
+          {showAdvancedPhysiology && (
+            <div className="space-y-6 pt-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div className={`p-4 rounded-2xl border ${subtleCard}`}>
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <span className="text-xs font-bold text-sky-600 dark:text-sky-400">Condicionamento (CTL)</span>
+                      <h3 className="text-2xl font-black tabular-nums mt-1">
+                        {currentStress ? Math.round(currentStress.ctl) : '0'} <span className="text-xs font-semibold">pts</span>
+                      </h3>
+                    </div>
+                    <TrendingUp className="w-4 h-4 text-sky-500" />
+                  </div>
+                  <p className={`text-xs mt-2 leading-snug ${muted}`}>
+                    Base aeróbia acumulada nos últimos 42 dias.
+                  </p>
+                </div>
+
+                <div className={`p-4 rounded-2xl border ${subtleCard}`}>
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <span className="text-xs font-bold text-rose-600 dark:text-rose-400">Fadiga Aguda (ATL)</span>
+                      <h3 className="text-2xl font-black tabular-nums mt-1">
+                        {currentStress ? Math.round(currentStress.atl) : '0'} <span className="text-xs font-semibold">pts</span>
+                      </h3>
+                    </div>
+                    <Flame className="w-4 h-4 text-rose-500" />
+                  </div>
+                  <p className={`text-xs mt-2 leading-snug ${muted}`}>
+                    Carga recente dos últimos 7 dias que gera estímulo.
+                  </p>
+                </div>
+
+                <div className={`p-4 rounded-2xl border ${subtleCard}`}>
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">Frescor / Forma (TSB)</span>
+                      <h3 className="text-2xl font-black tabular-nums mt-1">
+                        {currentStress ? (currentStress.tsb > 0 ? `+${Math.round(currentStress.tsb)}` : Math.round(currentStress.tsb)) : '0'}{' '}
+                        <span className="text-xs font-semibold">pts</span>
+                      </h3>
+                    </div>
+                    <Zap className="w-4 h-4 text-emerald-500" />
+                  </div>
+                  <p className={`text-xs mt-2 leading-snug ${muted}`}>
+                    Diferença CTL − ATL. Negativo leve indica carga produtiva; positivo indica descanso.
+                  </p>
+                </div>
+
+                <div className={`p-4 rounded-2xl border ${subtleCard}`}>
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <span className="text-xs font-bold text-amber-600 dark:text-amber-400">Razão de Carga (ACWR)</span>
+                      <h3 className="text-2xl font-black tabular-nums mt-1">
+                        {acwrData.formatted} <span className="text-xs font-semibold">ratio</span>
+                      </h3>
+                    </div>
+                    <ShieldCheck className="w-4 h-4 text-amber-500" />
+                  </div>
+                  <p className={`text-xs mt-2 leading-snug ${muted}`}>
+                    <strong>{acwrData.label}:</strong> {acwrData.desc}
+                  </p>
+                </div>
+              </div>
+
+              {/* Confronto de Coerência */}
+              {readinessConfrontation && (
+                <div className={`p-5 rounded-2xl border space-y-2 ${subtleCard}`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-sm font-black flex items-center gap-2">
+                      {readinessConfrontation.status === 'success' ? (
+                        <CheckCircle className="w-4 h-4 text-emerald-500" />
+                      ) : readinessConfrontation.status === 'alert' ? (
+                        <AlertTriangle className="w-4 h-4 text-rose-500" />
+                      ) : (
+                        <Info className="w-4 h-4 text-amber-500" />
+                      )}
+                      {readinessConfrontation.title}
+                    </h3>
+                    <span className={`text-xs font-semibold ${muted}`}>Fisiologia vs Percepção</span>
+                  </div>
+                  <p className={`text-xs leading-relaxed ${muted}`}>{readinessConfrontation.analysis}</p>
+                  <p className="text-xs font-bold leading-relaxed pt-1">{readinessConfrontation.recommendation}</p>
+                </div>
+              )}
+
+              {/* Gráfico de Evolução */}
+              <div className={`border rounded-2xl p-4 sm:p-5 space-y-4 ${subtleCard}`}>
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                  <div>
+                    <h3 className="text-sm font-black">Evolução Gráfica de Carga e Prontidão</h3>
+                    <p className={`text-xs mt-0.5 ${muted}`}>
+                      {activeEvolutionChartTab === 'stress'
+                        ? 'Condicionamento (CTL), Fadiga (ATL) e Frescor (TSB)'
+                        : 'Histórico diário de Prontidão (0–100%) e Motivação'}
+                    </p>
+                  </div>
+
+                  <div className={`flex items-center gap-1 p-1 rounded-xl border ${
+                    isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-700'
+                  }`}>
+                    <button
+                      type="button"
+                      onClick={() => setActiveEvolutionChartTab('stress')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                        activeEvolutionChartTab === 'stress'
+                          ? 'bg-emerald-600 text-white'
+                          : isLight
+                          ? 'text-slate-600 hover:text-slate-900'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      Fisiologia & Carga
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveEvolutionChartTab('readiness')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                        activeEvolutionChartTab === 'readiness'
+                          ? 'bg-emerald-600 text-white'
+                          : isLight
+                          ? 'text-slate-600 hover:text-slate-900'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      Histórico de Prontidão
+                    </button>
+                  </div>
+                </div>
+
+                <div style={{ height: 300, width: '100%', minWidth: 0 }}>
+                  {activeEvolutionChartTab === 'stress' ? (
+                    stressTimeline.length > 0 ? (
+                      <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                        <AreaChart data={stressTimeline} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                          <defs>
+                            <linearGradient id="colorCtl" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.22} />
+                              <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                            </linearGradient>
+                            <linearGradient id="colorAtl" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#ef4444" stopOpacity={0.22} />
+                              <stop offset="95%" stopColor="#ef4444" stopOpacity={0} />
+                            </linearGradient>
+                            <linearGradient id="colorTsb" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#10b981" stopOpacity={0.22} />
+                              <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                            </linearGradient>
+                          </defs>
+                          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={isLight ? '#cbd5e1' : '#334155'} />
+                          <XAxis
+                            dataKey="dateStr"
+                            axisLine={false}
+                            tickLine={false}
+                            tick={{ fill: isLight ? '#334155' : '#e2e8f0', fontSize: 10, fontWeight: 700 }}
+                          />
+                          <YAxis
+                            axisLine={false}
+                            tickLine={false}
+                            tick={{ fill: isLight ? '#475569' : '#cbd5e1', fontSize: 10, fontWeight: 700 }}
+                          />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: isLight ? '#ffffff' : '#0f172a',
+                              borderRadius: '14px',
+                              border: isLight ? '1px solid #e2e8f0' : '1px solid #334155',
+                              color: isLight ? '#0f172a' : '#f8fafc',
+                              fontWeight: 700,
+                            }}
+                          />
+                          <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700, marginTop: '8px' }} />
+                          <ReferenceLine y={0} stroke={isLight ? '#94a3b8' : '#475569'} strokeWidth={1.5} />
+                          <Area type="monotone" dataKey="ctl" name="Condicionamento (CTL)" stroke="#3b82f6" strokeWidth={2.5} fillOpacity={1} fill="url(#colorCtl)" />
+                          <Area type="monotone" dataKey="atl" name="Fadiga (ATL)" stroke="#ef4444" strokeWidth={2} fillOpacity={1} fill="url(#colorAtl)" />
+                          <Area type="monotone" dataKey="tsb" name="Frescor (TSB)" stroke="#10b981" strokeWidth={2} fillOpacity={0.15} fill="url(#colorTsb)" />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    ) : (
+                      <div className={`h-full flex items-center justify-center text-xs ${muted}`}>
+                        Registre treinos concluídos com PSE para mapear a curva de carga.
+                      </div>
+                    )
+                  ) : readinessHistoryTimeline.length > 0 ? (
+                    <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                      <AreaChart data={readinessHistoryTimeline} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                        <defs>
+                          <linearGradient id="colorReadiness" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#10b981" stopOpacity={0.28} />
+                            <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={isLight ? '#cbd5e1' : '#334155'} />
+                        <XAxis
+                          dataKey="dateStr"
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fill: isLight ? '#334155' : '#e2e8f0', fontSize: 10, fontWeight: 700 }}
+                        />
+                        <YAxis
+                          domain={[0, 100]}
+                          axisLine={false}
+                          tickLine={false}
+                          tick={{ fill: isLight ? '#475569' : '#cbd5e1', fontSize: 10, fontWeight: 700 }}
+                        />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: isLight ? '#ffffff' : '#0f172a',
+                            borderRadius: '14px',
+                            border: isLight ? '1px solid #e2e8f0' : '1px solid #334155',
+                            color: isLight ? '#0f172a' : '#f8fafc',
+                            fontWeight: 700,
+                          }}
+                        />
+                        <Legend wrapperStyle={{ fontSize: '11px', fontWeight: 700, marginTop: '8px' }} />
+                        <ReferenceLine y={70} stroke="#10b981" strokeDasharray="3 3" />
+                        <ReferenceLine y={40} stroke="#f59e0b" strokeDasharray="3 3" />
+                        <Area type="monotone" dataKey="readinessScore" name="Prontidão (%)" stroke="#10b981" strokeWidth={2.5} fillOpacity={1} fill="url(#colorReadiness)" />
+                        <Line type="monotone" dataKey="mood" name="Motivação (0-10)" stroke="#06b6d4" strokeWidth={2} dot={false} />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  ) : (
+                    <div className={`h-full flex items-center justify-center text-xs ${muted}`}>
+                      Nenhum check-in diário de prontidão preenchido ainda.
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* Volume Semanal + Feed Enriquecido */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2">
+          <div className={`p-6 rounded-3xl shadow-sm border ${surface}`}>
+            <h2 className="text-lg font-black flex items-center gap-2 tracking-tight mb-5">
               <TrendingUp className="text-emerald-500 w-5 h-5" /> Distribuição de Volume Semanal
             </h2>
-            <WeeklyVolumeChart history={metrics.history} isLight={isLight}/>
+            <WeeklyVolumeChart history={metrics.history} isLight={isLight} />
           </div>
         </div>
 
-        <div className="space-y-6">
-          <div className="bg-white rounded-[2rem] p-8 border border-slate-100 shadow-sm flex flex-col h-full">
-            <div className="flex justify-between items-center mb-6">
-              <h3 className="font-black text-slate-800 flex items-center gap-3 uppercase italic tracking-tighter text-lg">
-                <MessageSquare className="text-emerald-500 w-5 h-5" /> Feed de Atividades
+        <div>
+          <div className={`rounded-3xl p-6 border shadow-sm flex flex-col h-full ${surface}`}>
+            <div className="flex justify-between items-center mb-5">
+              <h3 className="font-black flex items-center gap-2 tracking-tight text-base">
+                <MessageSquare className="text-emerald-500 w-5 h-5" /> Treinos Recentes
               </h3>
               {userRole === 'coach' && selectedAthleteId && (
-                <button 
+                <button
+                  type="button"
                   onClick={() => setSelectedAthleteId(null)}
-                  className="text-[9px] font-black text-emerald-600 uppercase italic border border-emerald-100 px-2 py-1 rounded-lg hover:bg-emerald-50 transition-colors"
+                  className="text-xs font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
                 >
-                  Ver Todos
+                  Ver todos
                 </button>
               )}
             </div>
-            <div className="space-y-4 max-h-[500px] overflow-y-auto pr-2 custom-scrollbar">
-              {allActivities.length > 0 ? allActivities.slice(-8).reverse().map((f, i) => (
-                <div key={i} className="p-4 bg-slate-50 rounded-2xl border border-slate-200 hover:border-emerald-200 transition-colors">
-                    <div className="flex justify-between items-start mb-2">
-                       <div>
-                          <p className="text-[11px] font-black text-slate-900 uppercase italic tracking-tighter">{f.athleteName}</p>
-                          <p className="text-[8px] text-slate-400 uppercase font-black">{f.day}</p>
-                       </div>
-                       {f.rpe > 0 && (
-                        <div className="flex items-center gap-1 bg-white px-2 py-0.5 rounded-lg shadow-sm border border-slate-100">
-                           <Zap className="w-3 h-3 text-amber-500" />
-                           <span className="text-[9px] font-black text-slate-700">PSE {f.rpe}</span>
+
+            <div className="space-y-3 max-h-[520px] overflow-y-auto pr-1 custom-scrollbar">
+              {allActivities.length > 0 ? (
+                allActivities
+                  .slice(-8)
+                  .reverse()
+                  .map((f, i) => {
+                    const itemKey = `${f.athleteId}:${f.activityId}:${f.date}:${i}`;
+                    const isReplying = replyTargetKey === itemKey;
+                    const reactions = ['👏', '🔥', '💪', '🎯'];
+
+                    return (
+                      <div key={itemKey} className={`p-4 rounded-2xl border space-y-2 ${subtleCard}`}>
+                        <div className="flex justify-between items-start gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-black truncate">
+                              {f.type}
+                              {userRole === 'coach' && !selectedAthleteId ? ` · ${f.athleteName}` : ''}
+                            </p>
+                            <p className={`text-[11px] mt-0.5 tabular-nums ${muted}`}>
+                              {formatShortDateBr(f.date)}
+                              {f.distanceKm > 0 ? ` · ${f.distanceKm.toFixed(1)} km` : ''}
+                              {f.durationLabel ? ` · ${f.durationLabel}` : ''}
+                              {f.paceStr ? ` · ${f.paceStr}/km` : ''}
+                            </p>
+                          </div>
+                          {f.rpe !== null && (
+                            <span className="text-[11px] font-black tabular-nums text-amber-600 dark:text-amber-400 shrink-0">
+                              PSE {f.rpe}
+                            </span>
+                          )}
                         </div>
-                       )}
-                    </div>
-                    <p className="text-[11px] text-slate-600 italic border-l-2 border-emerald-300 pl-3 leading-snug">
-                       {f.feedback ? `"${f.feedback}"` : "Sessão concluída conforme prescrição."}
-                    </p>
-                </div>
-              )) : <p className="text-slate-300 text-xs italic text-center py-10 uppercase tracking-widest font-black">Nenhuma sessão executada.</p>}
+
+                        {f.feedback && (
+                          <p className={`text-xs pt-2 border-t border-slate-200/70 dark:border-slate-800 leading-snug ${muted}`}>
+                            “{f.feedback}”
+                          </p>
+                        )}
+
+                        {(f.coachFeedback || f.coachReaction) && !isReplying && (
+                          <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/20 px-3 py-2 text-xs space-y-0.5">
+                            <div className="flex items-center justify-between gap-2 font-bold text-emerald-700 dark:text-emerald-300">
+                              <span>Treinador</span>
+                              {f.coachReaction && <span>{f.coachReaction}</span>}
+                            </div>
+                            {f.coachFeedback && (
+                              <p className={isLight ? 'text-slate-800' : 'text-slate-100'}>{f.coachFeedback}</p>
+                            )}
+                          </div>
+                        )}
+
+                        {userRole === 'coach' && (
+                          isReplying ? (
+                            <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800 space-y-2">
+                              <div className="flex items-center gap-1.5">
+                                {reactions.map((emoji) => (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    onClick={() => setReplyReaction((prev) => (prev === emoji ? '' : emoji))}
+                                    className={`min-h-[44px] min-w-[44px] rounded-xl border text-base transition-colors cursor-pointer ${
+                                      replyReaction === emoji
+                                        ? 'bg-emerald-500/20 border-emerald-500'
+                                        : isLight
+                                        ? 'bg-white border-slate-200 hover:bg-slate-100'
+                                        : 'bg-slate-900 border-slate-700 hover:bg-slate-800'
+                                    }`}
+                                  >
+                                    {emoji}
+                                  </button>
+                                ))}
+                              </div>
+                              <textarea
+                                value={replyText}
+                                onChange={(e) => setReplyText(e.target.value)}
+                                placeholder="Comentário curto para o aluno..."
+                                maxLength={600}
+                                className="pro-input w-full min-h-[70px] text-xs"
+                              />
+                              {replyError && <p className="text-[11px] text-red-500 font-semibold">{replyError}</p>}
+                              <div className="flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  disabled={isSavingReply}
+                                  onClick={() => {
+                                    setReplyTargetKey(null);
+                                    setReplyError('');
+                                  }}
+                                  className={`min-h-[44px] px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer ${muted}`}
+                                >
+                                  Cancelar
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isSavingReply}
+                                  onClick={async () => {
+                                    setIsSavingReply(true);
+                                    setReplyError('');
+                                    try {
+                                      await saveCoachWorkoutFeedback({
+                                        athleteId: f.athleteId,
+                                        isFreeRun: f.isFreeRun,
+                                        freeRunId: f.freeRunId,
+                                        weekIndex: f.weekIndex,
+                                        dayIndex: f.dayIndex,
+                                        coachFeedback: replyText,
+                                        coachReaction: replyReaction,
+                                      });
+                                      setReplyTargetKey(null);
+                                    } catch (err: any) {
+                                      setReplyError(err?.message || 'Erro ao enviar comentário.');
+                                    } finally {
+                                      setIsSavingReply(false);
+                                    }
+                                  }}
+                                  className="min-h-[44px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                                >
+                                  {isSavingReply ? 'Enviando...' : 'Enviar'}
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setReplyTargetKey(itemKey);
+                                setReplyText(f.coachFeedback || '');
+                                setReplyReaction(f.coachReaction || '');
+                                setReplyError('');
+                              }}
+                              className="min-h-[44px] px-3 py-1.5 rounded-xl border border-emerald-500/30 text-emerald-700 dark:text-emerald-300 text-xs font-bold hover:bg-emerald-500/10 transition-colors cursor-pointer"
+                            >
+                              {f.coachFeedback || f.coachReaction ? 'Editar resposta' : 'Responder aluno'}
+                            </button>
+                          )
+                        )}
+                      </div>
+                    );
+                  })
+              ) : (
+                <p className={`text-xs text-center py-10 ${muted}`}>
+                  Nenhuma sessão concluída registrada ainda.
+                </p>
+              )}
             </div>
-            
-            {nextWorkout && (
-              <div className="mt-auto pt-6 border-t border-slate-100">
-                <div className="bg-emerald-950 rounded-2xl p-5 text-white shadow-xl">
-                  <p className="text-[9px] font-black uppercase text-emerald-400 mb-2 tracking-widest flex items-center gap-2">
-                    <Target className="w-3 h-3" /> Foco da Próxima Sessão
-                  </p>
-                  <p className="text-xs font-bold italic line-clamp-2 leading-relaxed opacity-90 mb-4">"{nextWorkout.customDescription}"</p>
-                  <Link to="/athlete-portal" className="w-full text-[10px] font-black uppercase text-white bg-emerald-700/50 hover:bg-emerald-600 px-4 py-3 rounded-xl flex items-center justify-center gap-2 transition-all">
-                    ABRIR PORTAL DO ATLETA <ChevronRight className="w-3 h-3" />
-                  </Link>
-                </div>
-              </div>
-            )}
           </div>
         </div>
       </div>
+
+      {activeAthlete && (
+        <MonthlyReportModal
+          isOpen={showReportModal}
+          onClose={() => setShowReportModal(false)}
+          athlete={activeAthlete}
+          plan={athletePlan}
+          today={today}
+          isLight={isLight}
+        />
+      )}
     </div>
   );
 }

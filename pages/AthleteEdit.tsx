@@ -298,7 +298,7 @@ const AthleteEdit: React.FC = () => {
                 <div className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium mt-1 tabular-nums ${mutedText}`}>
                   <span>{athlete.email || 'Sem e-mail cadastrado'}</span>
                   <span aria-hidden="true">·</span>
-                  <span>VDOT {athlete.metrics?.vdot ?? '--'}</span>
+                  <span>Índice {athlete.metrics?.vdot ?? '--'}</span>
                   <span aria-hidden="true">·</span>
                   <span>{athlete.experience}</span>
                   {computedAge !== null && (

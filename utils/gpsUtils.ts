@@ -5,7 +5,7 @@
  * - GPX file parsing (XML parser extracts coordinates, time, elevation, speed)
  */
 
-import type { StructuredWorkout } from '../types';
+import type { StepTargetType, StepType, StructuredWorkout } from '../types';
 import { paceFromTotals, crossingSeconds } from './runCalculations';
 import { KmSplit, TelemetryPoint, calculateRunningCalories, compactWorkoutTelemetry } from './runningMetrics';
 
@@ -36,13 +36,16 @@ export interface RouteData {
   calories?: number; // kcal
   kmSplits?: KmSplit[]; // Parciais por KM
   telemetrySamples?: TelemetryPoint[]; // Stream de telemetria compactado
-  source: 'live_gps' | 'gpx_file' | 'manual_or_indoor';
+  source: 'live_gps' | 'gpx_file' | 'manual_or_indoor' | 'strava_sync';
   recordedAt: string;
+  stravaActivityId?: number;
+  stravaExportedId?: number;
+  stravaExportedAt?: string;
   completedSteps?: {
     stepId: string;
     name: string;
-    type: string;
-    targetType: string;
+    type: StepType;
+    targetType: StepTargetType;
     targetValue: number;
     completedDistanceMeters: number;
     completedDurationSeconds: number;
@@ -64,7 +67,7 @@ export function hasRecordedGpsRoute(route: any): route is RouteData {
   if (Array.isArray(route.kmSplits) && route.kmSplits.length > 0) return true;
   if (Array.isArray(route.completedSteps) && route.completedSteps.length > 0) return true;
   if (Array.isArray(route.telemetrySamples) && route.telemetrySamples.length > 0) return true;
-  if (route.source === 'live_gps' || route.source === 'gpx_file') return true;
+  if (route.source === 'live_gps' || route.source === 'gpx_file' || route.source === 'strava_sync') return true;
   if (typeof route.totalDistanceKm === 'number' && Number.isFinite(route.totalDistanceKm) && route.totalDistanceKm > 0) return true;
   if (typeof route.totalDurationSeconds === 'number' && Number.isFinite(route.totalDurationSeconds) && route.totalDurationSeconds > 0) return true;
   return false;

@@ -9,7 +9,8 @@ import { GpsWorkoutTracker } from './GpsWorkoutTracker';
 import { WorkoutShareModal, WorkoutShareData } from './WorkoutShareModal';
 import { RouteData } from '../utils/gpsUtils';
 import { FreeRunDetails } from './FreeRunDetails';
-import { applyFreeRunEdits, freeRunShareData } from '../utils/freeRunSession';
+import { applyFreeRunEdits, freeRunDurationSeconds, freeRunRoute, freeRunShareData } from '../utils/freeRunSession';
+import { exportWorkoutToStrava } from '../services/stravaService';
 import { activityDistance, getTrainingActivities, weekStart } from '../utils/trainingActivities';
 import { calculateWorkoutTRIMP } from '../utils/stressModel';
 import { getAppNow, getTodayDateString, parseDateString } from '../utils/time';
@@ -19,7 +20,7 @@ import { formatShoeLabel, suggestShoeForWorkout } from '../utils/shoeUtils';
 import { formatWorkoutSaveErrorMessage } from '../utils/planWorkoutSave';
 
 export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; compact?: boolean }) => {
-  const { athletePlans, saveFreeRun, theme } = useApp();
+  const { athletePlans, saveFreeRun, saveCoachWorkoutFeedback, userRole, theme } = useApp();
   const [mode, setMode] = useState<'gps' | 'manual' | null>(null);
   const [editingRun, setEditingRun] = useState<FreeRun | null>(null);
   const [title, setTitle] = useState('Corrida livre');
@@ -219,7 +220,53 @@ export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; c
         </div>
       </div>, document.body)}
       {shareData && <WorkoutShareModal data={shareData} onClose={() => setShareData(null)} />}
-      {selected && <FreeRunDetails run={selected} shoes={athlete.shoes} isLight={theme==='light'} onClose={()=>setSelectedId(null)} onEdit={()=>edit(selected)} onPost={()=>setShareData(freeRunShareData(selected,athlete))}/>}
+      {selected && (
+        <FreeRunDetails
+          run={selected}
+          shoes={athlete.shoes}
+          isLight={theme === 'light'}
+          onClose={() => setSelectedId(null)}
+          onEdit={() => edit(selected)}
+          onPost={() => setShareData(freeRunShareData(selected, athlete))}
+          canCoachReply={userRole === 'coach'}
+          onSaveCoachFeedback={({ coachFeedback, coachReaction }) =>
+            saveCoachWorkoutFeedback({
+              athleteId: athlete.id,
+              isFreeRun: true,
+              freeRunId: selected.id,
+              coachFeedback,
+              coachReaction,
+            })
+          }
+          onExportToStrava={async () => {
+            const routeData = freeRunRoute(selected);
+            const result = await exportWorkoutToStrava(athlete.id, {
+              title: selected.customDescription || selected.type || 'Corrida livre',
+              workoutType: selected.type,
+              date: selected.date,
+              startTime: selected.startTime,
+              distanceKm: activityDistance(selected),
+              durationSeconds: freeRunDurationSeconds(selected),
+              avgHeartRate: selected.avgHeartRate,
+              calories: routeData?.calories,
+              feedback: selected.feedback,
+              route: routeData,
+            });
+            const exportedId = Number(result.stravaActivityId || result.uploadId || 0);
+            if (exportedId > 0) {
+              const exportedAt = new Date().toISOString();
+              await saveFreeRun(athlete.id, {
+                ...selected,
+                stravaExportedId: exportedId,
+                stravaExportedAt: exportedAt,
+                gpsRoute: selected.gpsRoute
+                  ? { ...selected.gpsRoute, stravaExportedId: exportedId, stravaExportedAt: exportedAt }
+                  : undefined,
+              });
+            }
+          }}
+        />
+      )}
     </section>
   );
 };

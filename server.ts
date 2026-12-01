@@ -1,5 +1,6 @@
 import {registerPlanTranscription} from './server/planTranscription.ts';
 import {registerProrunAI} from './server/prorunAI.ts';
+import {registerStravaIntegration} from './server/stravaIntegration.ts';
 
 import express from "express";
 import { createServer as createViteServer } from "vite";
@@ -20,9 +21,10 @@ async function startServer() {
 
   app.use(cors());
   registerPlanTranscription(app);
-  app.use(express.json({ limit: '256kb' }));
+  app.use(express.json({ limit: '512kb' }));
 
   registerProrunAI(app);
+  registerStravaIntegration(app);
 
   // Health check
   app.get("/api/health", (_req, res) => {

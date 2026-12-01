@@ -7,7 +7,7 @@
  * - Lightweight telemetry downsampling for ultra-low DB storage (< 2KB / workout)
  */
 
-import { workoutAudio } from './workoutAudio';
+import { workoutAudio } from './workoutAudio.ts';
 
 export interface KmSplit {
   km: number;

@@ -1,13 +1,13 @@
-import type { WorkoutType } from '../types';
+import type { WorkoutType } from '../types.ts';
 import {
   calculateHaversineDistance,
   decodePolyline,
   encodePolyline,
   formatPace,
   type RouteData,
-} from './gpsUtils';
-import { crossingSeconds } from './runCalculations';
-import { calculateRunningCalories, compactWorkoutTelemetry, type KmSplit, type TelemetryPoint } from './runningMetrics';
+} from './gpsUtils.ts';
+import { crossingSeconds } from './runCalculations.ts';
+import { calculateRunningCalories, compactWorkoutTelemetry, type KmSplit, type TelemetryPoint } from './runningMetrics.ts';
 
 export interface WorkoutExportInput {
   title: string;

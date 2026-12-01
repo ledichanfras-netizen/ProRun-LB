@@ -5,9 +5,9 @@
  * - GPX file parsing (XML parser extracts coordinates, time, elevation, speed)
  */
 
-import type { StepTargetType, StepType, StructuredWorkout } from '../types';
-import { paceFromTotals, crossingSeconds } from './runCalculations';
-import { KmSplit, TelemetryPoint, calculateRunningCalories, compactWorkoutTelemetry } from './runningMetrics';
+import type { StepTargetType, StepType, StructuredWorkout } from '../types.ts';
+import { paceFromTotals, crossingSeconds } from './runCalculations.ts';
+import { type KmSplit, type TelemetryPoint, calculateRunningCalories, compactWorkoutTelemetry } from './runningMetrics.ts';
 
 export interface GpsPoint {
   lat: number;

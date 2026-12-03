@@ -9,6 +9,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  FileUp,
   Link2,
   Loader2,
   RefreshCw,
@@ -26,14 +27,17 @@ import {
   importStravaActivityDetail,
 } from '../services/stravaService';
 import { formatDistance } from '../utils/formatDistance';
-import { formatDuration, hasRecordedGpsRoute } from '../utils/gpsUtils';
+import { formatDuration, hasRecordedGpsRoute, parseGpxFile } from '../utils/gpsUtils';
 import { getWorkoutDateString } from '../utils/time';
 import { activityDistance } from '../utils/trainingActivities';
 import {
   buildGpxDocument,
   buildTcxDocument,
   downloadWorkoutFile,
+  extractGpxMetadata,
+  inferWorkoutTypeFromStrava,
   parseDurationTextToSeconds,
+  parseTcxWorkout,
 } from '../utils/workoutExport';
 
 interface StravaSyncModalProps {
@@ -292,18 +296,105 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
 
   if (!isOpen) return null;
 
-  const handleConnect = async () => {
+  const handleConnect = async (forcePrompt = false) => {
     setErrorMsg('');
     setSuccessMsg('');
     setBusyKey('connect');
     try {
-      const { url } = await getStravaAuthUrl(athlete.id);
+      const { url } = await getStravaAuthUrl(athlete.id, forcePrompt);
       const popup = window.open(url, 'strava_oauth', 'width=600,height=720');
       if (!popup) {
         setErrorMsg('O navegador bloqueou a janela de login do Strava. Permita pop-ups para este site e tente novamente.');
       }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Não foi possível iniciar a conexão com o Strava.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleImportWorkoutFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+
+    setBusyKey('file-import');
+    setErrorMsg('');
+    setSuccessMsg('');
+    try {
+      const text = await file.text();
+      const lower = file.name.toLowerCase();
+      const isTcx = lower.endsWith('.tcx') || /<TrainingCenterDatabase\b/i.test(text);
+
+      let title = file.name.replace(/\.(gpx|tcx)$/i, '');
+      let workoutType = inferWorkoutTypeFromStrava('Run', title);
+      let date = new Date().toISOString().slice(0, 10);
+      let startTime: string | undefined;
+      let distanceKm = 0;
+      let durationStr = '00:00';
+      let avgHeartRate: number | undefined;
+      let notes = `Importado via arquivo (${file.name})`;
+      let routeData: any;
+
+      if (isTcx) {
+        const parsed = parseTcxWorkout(text, athlete.weight || 70);
+        title = parsed.title || title;
+        workoutType = parsed.workoutType;
+        date = parsed.date;
+        startTime = parsed.startTime;
+        distanceKm = parsed.distanceKm;
+        durationStr = parsed.durationStr;
+        avgHeartRate = parsed.avgHeartRate;
+        notes = parsed.notes || notes;
+        routeData = parsed.routeData;
+      } else {
+        const parsed = parseGpxFile(text, athlete.weight || 70);
+        const meta = extractGpxMetadata(text);
+        title = meta.title || title;
+        workoutType = inferWorkoutTypeFromStrava('Run', title);
+        date = meta.date || date;
+        startTime = meta.startTime;
+        distanceKm = parsed.totalDistanceKm;
+        durationStr = formatDuration(parsed.totalDurationSeconds);
+        avgHeartRate = parsed.avgHeartRate;
+        routeData = parsed;
+      }
+
+      const match = findScheduledMatchForDate(date);
+      if (match) {
+        await onImportIntoScheduledWorkout({
+          weekIndex: match.weekIndex,
+          dayIndex: match.dayIndex,
+          distanceKm,
+          durationStr,
+          avgHeartRate,
+          feedback: notes,
+          gpsRoute: routeData,
+        });
+        setSuccessMsg(`Arquivo "${title}" importado e vinculado ao treino de ${date.split('-').reverse().join('/')}.`);
+        onNotify?.('Arquivo importado', `${title} (${formatDistance(distanceKm)} km) concluído na planilha.`, 'success');
+      } else {
+        const fileRunId = `file_${date}_${Math.round(distanceKm * 100)}_${durationStr.replace(/:/g, '')}`;
+        await onImportAsFreeRun({
+          id: fileRunId,
+          day: '',
+          date,
+          startTime,
+          type: workoutType,
+          customDescription: title,
+          completed: true,
+          actualDistance: distanceKm,
+          actualDuration: durationStr,
+          avgHeartRate,
+          feedback: notes,
+          gpsRoute: routeData,
+          createdAt: new Date().toISOString(),
+        });
+        setSuccessMsg(`Arquivo "${title}" importado para suas corridas no ProRun.`);
+        onNotify?.('Arquivo importado', `${title} (${formatDistance(distanceKm)} km) salvo.`, 'success');
+      }
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Não foi possível importar este arquivo .GPX ou .TCX.');
     } finally {
       setBusyKey(null);
     }
@@ -574,7 +665,7 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
                   {!status.hasWriteScope && (
                     <button
                       type="button"
-                      onClick={handleConnect}
+                      onClick={() => void handleConnect(true)}
                       disabled={busyKey === 'connect'}
                       className="min-h-[44px] px-3.5 py-2 rounded-xl bg-orange-500 hover:bg-orange-400 text-white text-xs font-bold cursor-pointer"
                     >
@@ -606,7 +697,7 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
                   </div>
                   <button
                     type="button"
-                    onClick={handleConnect}
+                    onClick={() => void handleConnect(false)}
                     disabled={busyKey === 'connect' || status?.configured === false}
                     className="min-h-[44px] px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center gap-2 shrink-0 cursor-pointer"
                   >
@@ -614,6 +705,10 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
                     Conectar Strava
                   </button>
                 </div>
+
+                <p className={`text-[11px] leading-relaxed ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
+                  Se o Strava exibir <strong>Erro 403 (limite de atletas conectados)</strong>, o aplicativo no Strava ainda está no modo inicial de 1 atleta até aprovação da cota de desenvolvedor. Enquanto isso, você pode importar arquivos <strong>.GPX / .TCX</strong> abaixo e baixar seus treinos normalmente.
+                </p>
 
                 {status && (!status.configured || showSetupDetails) && (
                   <div
@@ -712,6 +807,31 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
 
           {activeTab === 'import' ? (
             <div className="space-y-3">
+              {/* Direct GPX/TCX import card (works without OAuth / Strava quota) */}
+              <div
+                className={`p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                  isLight ? 'bg-emerald-50/70 border-emerald-200' : 'bg-emerald-950/20 border-emerald-500/20'
+                }`}
+              >
+                <div className="space-y-0.5">
+                  <p className="text-xs font-bold">Importar arquivo do Strava ou Garmin (.GPX / .TCX)</p>
+                  <p className={`text-[11px] ${isLight ? 'text-slate-600' : 'text-slate-400'}`}>
+                    Funciona para qualquer atleta sem depender da fila de autorização do Strava.
+                  </p>
+                </div>
+                <label className="min-h-[44px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shrink-0 cursor-pointer">
+                  {busyKey === 'file-import' ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileUp className="w-4 h-4" />}
+                  <span>{busyKey === 'file-import' ? 'Importando...' : 'Escolher .GPX / .TCX'}</span>
+                  <input
+                    type="file"
+                    accept=".gpx,.tcx,application/gpx+xml,application/xml,text/xml"
+                    onChange={handleImportWorkoutFile}
+                    disabled={busyKey === 'file-import'}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <p className={`text-xs font-semibold ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
                   Atividades recentes do seu Strava (Garmin, Polar, Coros, Apple Watch)
@@ -743,9 +863,9 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
               {!status?.connected ? (
                 <div className={`p-6 rounded-2xl border text-center space-y-2 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-slate-950/60 border-slate-800'}`}>
                   <Activity className="w-8 h-8 mx-auto text-slate-400" />
-                  <p className="text-sm font-bold">Conecte o Strava acima para importar seus treinos</p>
+                  <p className="text-sm font-bold">Conecte o Strava acima para listar suas corridas automaticamente</p>
                   <p className={`text-xs ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
-                    Na aba &ldquo;ProRun → Strava / Garmin&rdquo; você já pode baixar seus treinos em .TCX e .GPX mesmo sem conexão.
+                    Ou use o botão <strong>Escolher .GPX / .TCX</strong> acima para importar direto e a aba &ldquo;ProRun → Strava / Garmin&rdquo; para exportar.
                   </p>
                 </div>
               ) : loadingActivities ? (

@@ -49,11 +49,14 @@ export async function getStravaStatus(athleteId: string): Promise<StravaConnecti
   return parseJsonOrThrow<StravaConnectionStatus>(res);
 }
 
-export async function getStravaAuthUrl(athleteId: string): Promise<{ url: string; redirectUri: string }> {
+export async function getStravaAuthUrl(
+  athleteId: string,
+  forcePrompt = false
+): Promise<{ url: string; redirectUri: string }> {
   const headers = await getBearerHeaders();
   const origin = typeof window !== 'undefined' ? window.location.origin : '';
   const res = await fetch(
-    `/api/strava/auth-url?athleteId=${encodeURIComponent(athleteId)}&origin=${encodeURIComponent(origin)}`,
+    `/api/strava/auth-url?athleteId=${encodeURIComponent(athleteId)}&origin=${encodeURIComponent(origin)}${forcePrompt ? '&force=1' : ''}`,
     { headers }
   );
   return parseJsonOrThrow<{ url: string; redirectUri: string }>(res);

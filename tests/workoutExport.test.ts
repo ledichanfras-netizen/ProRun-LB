@@ -4,10 +4,12 @@ import {
   buildGpxDocument,
   buildStravaActivityToRouteData,
   buildTcxDocument,
+  extractGpxMetadata,
   inferStravaSportType,
   inferTcxSport,
   inferWorkoutTypeFromStrava,
   parseDurationTextToSeconds,
+  parseTcxWorkout,
 } from '../utils/workoutExport';
 import { encodePolyline } from '../utils/gpsUtils';
 
@@ -185,3 +187,55 @@ test('sport mapping and duration parsing helpers behave consistently', () => {
   assert.equal(parseDurationTextToSeconds('01:05:30'), 3930);
   assert.equal(parseDurationTextToSeconds('28:15'), 1695);
 });
+
+test('extractGpxMetadata and parseTcxWorkout round-trip exported GPX and TCX files cleanly', () => {
+  const gpx = buildGpxDocument({
+    title: 'Rodagem Matinal & Solta',
+    workoutType: 'Rodagem',
+    date: '2026-12-01',
+    startTime: '06:45',
+    distanceKm: 4.2,
+    durationSeconds: 1260,
+    route: {
+      points: [
+        [-23.55, -46.63],
+        [-23.56, -46.64],
+      ],
+    },
+  });
+  const gpxMeta = extractGpxMetadata(gpx);
+  assert.equal(gpxMeta.title, 'Rodagem Matinal & Solta');
+  assert.match(gpxMeta.date || '', /^\d{4}-\d{2}-\d{2}$/);
+  assert.match(gpxMeta.startTime || '', /^\d{2}:\d{2}$/);
+
+  const tcx = buildTcxDocument({
+    title: 'Limiar na Pista',
+    workoutType: 'Limiar',
+    date: '2026-12-01',
+    startTime: '07:00',
+    distanceKm: 5.0,
+    durationSeconds: 1200,
+    avgHeartRate: 171,
+    maxHeartRate: 183,
+    calories: 380,
+    feedback: 'Ritmo firme',
+    route: {
+      points: [
+        [-23.5505, -46.6333],
+        [-23.5605, -46.6433],
+        [-23.5705, -46.6533],
+      ],
+      avgCadence: 182,
+    },
+  });
+
+  const parsedTcx = parseTcxWorkout(tcx, 70);
+  assert.equal(parsedTcx.title, 'Limiar na Pista');
+  assert.equal(parsedTcx.distanceKm, 5);
+  assert.equal(parsedTcx.durationSeconds, 1200);
+  assert.equal(parsedTcx.avgHeartRate, 171);
+  assert.equal(parsedTcx.routeData.avgCadence, 182);
+  assert.equal(parsedTcx.routeData.points.length, 3);
+  assert.ok((parsedTcx.routeData.kmSplits?.length || 0) >= 4);
+});
+

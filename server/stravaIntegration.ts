@@ -195,7 +195,18 @@ function verifyOAuthState(stateStr: string): { athleteId: string; userId: string
 
 function isAllowedOrigin(origin: unknown): origin is string {
   if (typeof origin !== 'string') return false;
-  return /^https:\/\/[a-z0-9.-]+\.run\.app$/i.test(origin) || /^http:\/\/localhost:3000$/.test(origin);
+  if (/^https:\/\/[a-z0-9.-]+\.(run\.app|onrender\.com)$/i.test(origin) || /^http:\/\/localhost:3000$/.test(origin)) {
+    return true;
+  }
+  const appUrl = process.env.APP_URL?.trim();
+  if (appUrl) {
+    try {
+      return new URL(appUrl).origin === origin;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 function resolveCallbackUrl(clientOrigin?: unknown): string {
@@ -430,11 +441,12 @@ export function registerStravaIntegration(app: Express): void {
         nonce: crypto.randomBytes(8).toString('hex'),
       });
 
+      const forcePrompt = req.query.force === '1';
       const params = new URLSearchParams({
         client_id: creds.clientId,
         redirect_uri: redirectUri,
         response_type: 'code',
-        approval_prompt: 'force',
+        approval_prompt: forcePrompt ? 'force' : 'auto',
         scope: 'read,activity:read_all,activity:write',
         state,
       });

@@ -3,6 +3,7 @@ import {
   calculateHaversineDistance,
   decodePolyline,
   encodePolyline,
+  formatDuration,
   formatPace,
   type RouteData,
 } from './gpsUtils.ts';
@@ -486,3 +487,332 @@ export function buildStravaActivityToRouteData(
     stravaActivityId: Number(activity?.id) || undefined,
   };
 }
+
+function unescapeXml(value: string): string {
+  return String(value || '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+    .trim();
+}
+
+function readTagValue(xml: string, tagPattern: string): string | undefined {
+  const match = xml.match(new RegExp(`<(?:[a-zA-Z0-9_-]+:)?${tagPattern}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/(?:[a-zA-Z0-9_-]+:)?${tagPattern}>`, 'i'));
+  return match ? unescapeXml(match[1]) : undefined;
+}
+
+function formatLocalDateParts(isoOrRaw?: string): { date?: string; startTime?: string } {
+  if (!isoOrRaw) return {};
+  const parsedMs = Date.parse(isoOrRaw);
+  if (Number.isNaN(parsedMs)) {
+    const m = isoOrRaw.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
+    return m ? { date: m[1], startTime: m[2] } : {};
+  }
+  const d = new Date(parsedMs);
+  const yyyy = d.getFullYear();
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return { date: `${yyyy}-${mm}-${dd}`, startTime: `${hh}:${min}` };
+}
+
+export function extractGpxMetadata(gpxXmlText: string): {
+  title?: string;
+  date?: string;
+  startTime?: string;
+} {
+  const trkMatch = gpxXmlText.match(/<trk\b[\s\S]*?<name>([\s\S]*?)<\/name>/i);
+  const metaMatch = gpxXmlText.match(/<metadata\b[\s\S]*?<name>([\s\S]*?)<\/name>/i);
+  const title = trkMatch?.[1]
+    ? unescapeXml(trkMatch[1])
+    : metaMatch?.[1]
+      ? unescapeXml(metaMatch[1])
+      : undefined;
+
+  const firstTrkptTime = gpxXmlText.match(/<trkpt\b[\s\S]*?<time>([\s\S]*?)<\/time>/i)?.[1];
+  const anyTime = firstTrkptTime || readTagValue(gpxXmlText, 'time');
+  const { date, startTime } = formatLocalDateParts(anyTime);
+
+  return { title, date, startTime };
+}
+
+export interface ParsedTcxImport {
+  title: string;
+  workoutType: WorkoutType;
+  date: string;
+  startTime?: string;
+  distanceKm: number;
+  durationSeconds: number;
+  durationStr: string;
+  avgHeartRate?: number;
+  calories?: number;
+  notes?: string;
+  routeData: RouteData;
+}
+
+/**
+ * Parses a Garmin / Strava .TCX XML file into ProRun RouteData and workout summary.
+ */
+export function parseTcxWorkout(tcxText: string, weightKg = 70): ParsedTcxImport {
+  if (!/<TrainingCenterDatabase\b/i.test(tcxText) || !/<Activity\b/i.test(tcxText)) {
+    throw new Error('Arquivo .TCX inválido ou sem atividade registrada.');
+  }
+
+  const sportAttr = tcxText.match(/<Activity[^>]*\bSport=["']([^"']+)["']/i)?.[1] || 'Running';
+  const isRunning = /run/i.test(sportAttr);
+  const notesRaw = readTagValue(tcxText, 'Notes') || '';
+  const workoutType = inferWorkoutTypeFromStrava(
+    /bik|cycl/i.test(sportAttr) ? 'Ride' : /other/i.test(sportAttr) ? 'WeightTraining' : 'Run',
+    notesRaw
+  );
+  const title = notesRaw ? notesRaw.split('—')[0].trim().slice(0, 80) : `Treino ${workoutType}`;
+
+  const lapStartAttr = tcxText.match(/<Lap[^>]*\bStartTime=["']([^"']+)["']/i)?.[1];
+  const idRaw = readTagValue(tcxText, 'Id');
+  const lapTotalTime = Number(readTagValue(tcxText, 'TotalTimeSeconds') || 0);
+  const lapDistMeters = Number(readTagValue(tcxText, 'DistanceMeters') || 0);
+  const lapCalories = Number(readTagValue(tcxText, 'Calories') || 0);
+  const avgHrBlock = tcxText.match(/<AverageHeartRateBpm>[\s\S]*?<Value>(\d+)<\/Value>[\s\S]*?<\/AverageHeartRateBpm>/i);
+  const maxHrBlock = tcxText.match(/<MaximumHeartRateBpm>[\s\S]*?<Value>(\d+)<\/Value>[\s\S]*?<\/MaximumHeartRateBpm>/i);
+
+  const trackpointMatches = Array.from(tcxText.matchAll(/<Trackpoint\b[^>]*>([\s\S]*?)<\/Trackpoint>/gi));
+  const rawPoints: {
+    lat?: number;
+    lng?: number;
+    timeMs?: number;
+    alt?: number;
+    distMeters?: number;
+    hr?: number;
+    cadenceSpm?: number;
+  }[] = [];
+
+  for (const match of trackpointMatches) {
+    const block = match[1];
+    const timeStr = readTagValue(block, 'Time');
+    const timeMs = timeStr && !Number.isNaN(Date.parse(timeStr)) ? Date.parse(timeStr) : undefined;
+    const lat = Number(readTagValue(block, 'LatitudeDegrees'));
+    const lng = Number(readTagValue(block, 'LongitudeDegrees'));
+    const alt = Number(readTagValue(block, 'AltitudeMeters'));
+    const distMeters = Number(readTagValue(block, 'DistanceMeters'));
+    const hrBlock = block.match(/<HeartRateBpm>[\s\S]*?<Value>(\d+)<\/Value>[\s\S]*?<\/HeartRateBpm>/i);
+    const hr = hrBlock ? Number(hrBlock[1]) : undefined;
+    const cadRaw = Number(readTagValue(block, 'RunCadence'));
+    const cadenceSpm =
+      Number.isFinite(cadRaw) && cadRaw > 0
+        ? isRunning && cadRaw < 125
+          ? Math.round(cadRaw * 2)
+          : Math.round(cadRaw)
+        : undefined;
+
+    rawPoints.push({
+      lat: Number.isFinite(lat) && Math.abs(lat) <= 90 ? lat : undefined,
+      lng: Number.isFinite(lng) && Math.abs(lng) <= 180 ? lng : undefined,
+      timeMs,
+      alt: Number.isFinite(alt) ? alt : undefined,
+      distMeters: Number.isFinite(distMeters) && distMeters >= 0 ? distMeters : undefined,
+      hr: hr && Number.isFinite(hr) && hr > 0 ? hr : undefined,
+      cadenceSpm,
+    });
+  }
+
+  const geoPoints: [number, number][] = [];
+  let haversineKm = 0;
+  let elevGain = 0;
+  let lastAlt: number | undefined;
+
+  for (const pt of rawPoints) {
+    if (pt.alt !== undefined) {
+      if (lastAlt !== undefined && pt.alt > lastAlt) {
+        elevGain += pt.alt - lastAlt;
+      }
+      lastAlt = pt.alt;
+    }
+    if (pt.lat !== undefined && pt.lng !== undefined) {
+      if (geoPoints.length > 0) {
+        const prev = geoPoints[geoPoints.length - 1];
+        haversineKm += calculateHaversineDistance(prev[0], prev[1], pt.lat, pt.lng);
+      }
+      geoPoints.push([pt.lat, pt.lng]);
+    }
+  }
+
+  const sampledPoints: [number, number][] = [];
+  if (geoPoints.length > 0) {
+    const step = Math.max(1, Math.floor(geoPoints.length / 800));
+    for (let i = 0; i < geoPoints.length; i += step) {
+      sampledPoints.push(geoPoints[i]);
+    }
+    const tail = geoPoints[geoPoints.length - 1];
+    const lastSample = sampledPoints[sampledPoints.length - 1];
+    if (!lastSample || lastSample[0] !== tail[0] || lastSample[1] !== tail[1]) {
+      sampledPoints.push(tail);
+    }
+  }
+
+  const polyline = sampledPoints.length >= 2 ? encodePolyline(sampledPoints) : '';
+  const firstPtTime = rawPoints.find((p) => p.timeMs !== undefined)?.timeMs;
+  const lastPtTime = [...rawPoints].reverse().find((p) => p.timeMs !== undefined)?.timeMs;
+
+  const durationSeconds = Math.max(
+    1,
+    Math.round(
+      lapTotalTime > 0
+        ? lapTotalTime
+        : firstPtTime && lastPtTime && lastPtTime > firstPtTime
+          ? (lastPtTime - firstPtTime) / 1000
+          : 60
+    )
+  );
+
+  const maxTrackDistMeters = rawPoints.reduce((max, pt) => Math.max(max, pt.distMeters || 0), 0);
+  const distanceKm = Number(
+    (
+      (lapDistMeters > 0
+        ? lapDistMeters
+        : maxTrackDistMeters > 0
+          ? maxTrackDistMeters
+          : haversineKm * 1000) / 1000
+    ).toFixed(2)
+  );
+
+  const hrValues = rawPoints.map((p) => p.hr).filter((v): v is number => typeof v === 'number' && v > 0);
+  const cadValues = rawPoints.map((p) => p.cadenceSpm).filter((v): v is number => typeof v === 'number' && v > 0);
+
+  const avgHeartRate = avgHrBlock
+    ? Number(avgHrBlock[1])
+    : hrValues.length > 0
+      ? Math.round(hrValues.reduce((a, b) => a + b, 0) / hrValues.length)
+      : undefined;
+  const maxHeartRate = maxHrBlock
+    ? Number(maxHrBlock[1])
+    : hrValues.length > 0
+      ? Math.max(...hrValues)
+      : undefined;
+  const avgCadence =
+    cadValues.length > 0 ? Math.round(cadValues.reduce((a, b) => a + b, 0) / cadValues.length) : undefined;
+
+  const telemetrySamples: TelemetryPoint[] = [];
+  const kmSplits: KmSplit[] = [];
+
+  if (rawPoints.length >= 2 && firstPtTime !== undefined) {
+    let nextKm = 1;
+    let lastCrossing = 0;
+    let accMeters = 0;
+    let prevLat: number | undefined;
+    let prevLng: number | undefined;
+    let prevDistKm = 0;
+    let prevSec = 0;
+    let splitHrSum = 0;
+    let splitHrCount = 0;
+    let splitCadSum = 0;
+    let splitCadCount = 0;
+
+    for (let i = 0; i < rawPoints.length; i++) {
+      const pt = rawPoints[i];
+      if (pt.lat !== undefined && pt.lng !== undefined) {
+        if (prevLat !== undefined && prevLng !== undefined) {
+          accMeters += calculateHaversineDistance(prevLat, prevLng, pt.lat, pt.lng) * 1000;
+        }
+        prevLat = pt.lat;
+        prevLng = pt.lng;
+      }
+      const currDistKm = pt.distMeters !== undefined ? pt.distMeters / 1000 : accMeters / 1000;
+      const currSec = pt.timeMs !== undefined ? Math.max(0, (pt.timeMs - firstPtTime) / 1000) : (i / (rawPoints.length - 1)) * durationSeconds;
+
+      if (pt.hr) {
+        splitHrSum += pt.hr;
+        splitHrCount++;
+      }
+      if (pt.cadenceSpm) {
+        splitCadSum += pt.cadenceSpm;
+        splitCadCount++;
+      }
+
+      if (i > 0) {
+        while (currDistKm >= nextKm && currDistKm > prevDistKm) {
+          const crossing = crossingSeconds(
+            { seconds: prevSec, kilometers: prevDistKm },
+            { seconds: currSec, kilometers: currDistKm },
+            nextKm
+          );
+          const splitDur = Math.max(1, crossing - lastCrossing);
+          kmSplits.push({
+            km: nextKm,
+            durationSeconds: splitDur,
+            splitTimeSeconds: crossing,
+            pace: formatPace(splitDur, 1),
+            paceSeconds: Math.round(splitDur),
+            avgHeartRate: splitHrCount > 0 ? Math.round(splitHrSum / splitHrCount) : undefined,
+            avgCadence: splitCadCount > 0 ? Math.round(splitCadSum / splitCadCount) : undefined,
+            calories: calculateRunningCalories(weightKg, 1),
+          });
+          splitHrSum = 0;
+          splitHrCount = 0;
+          splitCadSum = 0;
+          splitCadCount = 0;
+          lastCrossing = crossing;
+          nextKm++;
+        }
+      }
+
+      if (currSec > prevSec || i === rawPoints.length - 1) {
+        telemetrySamples.push({
+          distanceKm: currDistKm,
+          durationSeconds: currSec,
+          paceSeconds: currDistKm > 0 ? Math.round(currSec / currDistKm) : 0,
+          paceFormatted: formatPace(currSec, currDistKm),
+          cadenceSpm: pt.cadenceSpm ?? null,
+          altitudeMeters: pt.alt,
+          calories: calculateRunningCalories(weightKg, currDistKm),
+          heartRate: pt.hr,
+        });
+      }
+
+      prevDistKm = currDistKm;
+      prevSec = currSec;
+    }
+  }
+
+  const startRaw = lapStartAttr || idRaw || (firstPtTime ? new Date(firstPtTime).toISOString() : undefined);
+  const { date, startTime } = formatLocalDateParts(startRaw);
+  const resolvedDate = date || new Date().toISOString().slice(0, 10);
+  const elevationGainMeters = elevGain > 0 ? Math.round(elevGain) : undefined;
+  const calories =
+    lapCalories > 0
+      ? Math.round(lapCalories)
+      : calculateRunningCalories(weightKg, distanceKm, elevationGainMeters);
+
+  return {
+    title,
+    workoutType,
+    date: resolvedDate,
+    startTime,
+    distanceKm,
+    durationSeconds,
+    durationStr: formatDuration(durationSeconds),
+    avgHeartRate,
+    calories,
+    notes: notesRaw || 'Importado via arquivo .TCX',
+    routeData: {
+      polyline,
+      points: sampledPoints,
+      totalDistanceKm: distanceKm,
+      totalDurationSeconds: durationSeconds,
+      avgPace: formatPace(durationSeconds, distanceKm),
+      elevationGainMeters,
+      avgHeartRate,
+      maxHeartRate,
+      avgCadence,
+      cadenceSource: avgCadence ? 'gpx' : undefined,
+      calories,
+      kmSplits: kmSplits.length > 0 ? kmSplits : undefined,
+      telemetrySamples: telemetrySamples.length > 0 ? compactWorkoutTelemetry(telemetrySamples) : undefined,
+      source: sampledPoints.length >= 2 ? 'gpx_file' : 'manual_or_indoor',
+      recordedAt: startRaw || new Date().toISOString(),
+    },
+  };
+}
+

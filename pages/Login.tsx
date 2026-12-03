@@ -1,4 +1,5 @@
 import {accessRequest} from '../lib/access';
+import { classifyInviteError, extractInviteToken } from '../utils/inviteLink';
 
 import React, { useState } from 'react';
 import { useNavigate,useLocation } from 'react-router-dom';
@@ -15,18 +16,42 @@ export default function Login() {
   const { login, isCloudConnected } = useApp();
   const navigate = useNavigate();
   const location=useLocation();
-  const invite=new URLSearchParams(location.search).get('invite');
+  const invite=extractInviteToken(location.search, typeof window !== 'undefined' ? window.location.search : '');
   const [accepted,setAccepted]=useState(false);
+  const isInviteMode = Boolean(invite && !accepted);
+  const inviteErrorInfo = isInviteMode && error ? classifyInviteError(error) : null;
+
+  const switchToRegularLogin = () => {
+    setAccepted(false);
+    setError(null);
+    navigate('/login', { replace: true });
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setLoading(true);
     setError(null);
     try {
-      if(invite&&!accepted){const result=await accessRequest('accept',{token:invite,password,email:username});setAccepted(true);setUsername(result.login||username);setPassword('');setError(result.message||'Acesso criado. Entre com seu login e a nova senha.');return;}
+      if(invite&&!accepted){
+        const cleanEmail = username.trim();
+        const result=await accessRequest('accept',{token:invite,password,email:cleanEmail});
+        const nextLogin = result.login || cleanEmail;
+        const autoLogin = await login(nextLogin, password);
+        if (autoLogin.success) {
+          navigate('/', { replace: true });
+          return;
+        }
+        setAccepted(true);
+        setUsername(nextLogin);
+        setPassword('');
+        setError(result.message||'Acesso criado. Entre com seu login e a nova senha.');
+        navigate('/login', { replace: true });
+        return;
+      }
       const result = await login(username, password);
       if (result.success) {
-        navigate('/');
+        navigate('/', { replace: true });
       } else {
         setError(result.message || "Credenciais incorretas.");
       }
@@ -110,7 +135,14 @@ export default function Login() {
           </motion.p>
         </div>
 
-        {invite&&!accepted&&<p className="rounded-2xl border border-emerald-500/30 p-4 text-sm mb-4">Ative seu convite: informe seu e-mail e escolha uma senha com pelo menos 8 caracteres. Depois entre com o login indicado.</p>}
+        {isInviteMode && (
+          <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm mb-4 space-y-1.5">
+            <p className="font-bold text-emerald-200">Ativação de primeiro acesso</p>
+            <p className="text-slate-200 text-xs leading-relaxed">
+              Informe o mesmo e-mail cadastrado pelo treinador e crie uma senha com pelo menos 8 caracteres.
+            </p>
+          </div>
+        )}
         {/* Login Form Card Container */}
         <motion.div 
           initial={{ opacity: 0, y: 20 }}
@@ -124,26 +156,45 @@ export default function Login() {
             <motion.div 
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
-              className={`mb-6 p-4 rounded-2xl flex items-center gap-3 text-xs font-bold border shadow-sm ${accepted?'bg-emerald-500/10 text-emerald-300 border-emerald-500/20':'bg-red-500/10 text-red-400 border-red-500/20'}`}
+              className={`mb-6 p-4 rounded-2xl border shadow-sm space-y-2 ${accepted?'bg-emerald-500/10 text-emerald-300 border-emerald-500/20':'bg-red-500/10 text-red-400 border-red-500/20'}`}
             >
-              <AlertCircle className="w-4 h-4 flex-shrink-0" />
-              <span>{error}</span>
+              <div className="flex items-start gap-3 text-xs font-bold">
+                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+              {inviteErrorInfo?.hint && (
+                <p className="text-[11px] font-medium leading-relaxed text-red-200/90 pl-7">
+                  {inviteErrorInfo.hint}
+                </p>
+              )}
+              {inviteErrorInfo?.suggestLogin && (
+                <div className="pl-7 pt-1">
+                  <button
+                    type="button"
+                    onClick={switchToRegularLogin}
+                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold transition-colors"
+                  >
+                    Já tenho senha — ir para o login
+                  </button>
+                </div>
+              )}
             </motion.div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
               <label className="block text-[10px] font-black text-emerald-400/80 uppercase tracking-widest mb-2 ml-1">
-                {invite&&!accepted?'E-mail do convite':'Login / E-mail'}
+                {isInviteMode?'E-mail do convite':'Login / E-mail'}
               </label>
               <div className="relative group">
                 <User className="absolute left-4 top-1/2 -translate-y-1/2 text-emerald-500/40 w-5 h-5 group-focus-within:text-emerald-400 transition-colors" />
                 <input 
-                  type="text" 
+                  type={isInviteMode ? "email" : "text"}
+                  inputMode={isInviteMode ? "email" : undefined}
                   required
                   autoComplete="username"
                   className="w-full pl-12 pr-4 py-4 bg-slate-950/60 border border-white/10 rounded-2xl focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 focus:bg-slate-950/90 outline-none transition-all duration-300 text-white font-bold placeholder:text-slate-500/60 text-sm"
-                  placeholder={invite&&!accepted?"E-mail do convite":"Login ou e-mail"}
+                  placeholder={isInviteMode?"E-mail informado pelo treinador":"Login ou e-mail"}
                   value={username}
                   onChange={e => setUsername(e.target.value)}
                 />
@@ -152,15 +203,15 @@ export default function Login() {
 
             <div>
               <label className="block text-[10px] font-black text-emerald-400/80 uppercase tracking-widest mb-2 ml-1">
-                {invite&&!accepted?'Criar senha':'Senha'}
+                {isInviteMode?'Criar senha (mín. 8 caracteres)':'Senha'}
               </label>
               <div className="relative group">
                 <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-emerald-500/40 w-5 h-5 group-focus-within:text-emerald-400 transition-colors" />
                 <input 
                   type={showPassword ? "text" : "password"} 
                   required
-                  autoComplete={invite&&!accepted?"new-password":"current-password"}
-                  minLength={invite&&!accepted?8:undefined}
+                  autoComplete={isInviteMode?"new-password":"current-password"}
+                  minLength={isInviteMode?8:undefined}
                   className="w-full pl-12 pr-12 py-4 bg-slate-950/60 border border-white/10 rounded-2xl focus:ring-2 focus:ring-emerald-500/50 focus:border-emerald-500 focus:bg-slate-950/90 outline-none transition-all duration-300 text-white font-bold placeholder:text-slate-500/60 text-sm"
                   placeholder="Senha de acesso"
                   value={password}
@@ -188,10 +239,20 @@ export default function Login() {
                 <div className="w-5 h-5 border-2 border-slate-950 border-t-transparent rounded-full animate-spin" />
               ) : (
                 <>
-                  {invite&&!accepted?'Ativar acesso':'Acessar sistema'} <ArrowRight className="w-4 h-4" />
+                  {isInviteMode?'Ativar acesso':'Acessar sistema'} <ArrowRight className="w-4 h-4" />
                 </>
               )}
             </motion.button>
+
+            {isInviteMode && (
+              <button
+                type="button"
+                onClick={switchToRegularLogin}
+                className="w-full min-h-[40px] text-xs font-semibold text-slate-300 hover:text-emerald-300 transition-colors py-2"
+              >
+                Já ativei meu convite · Entrar normalmente
+              </button>
+            )}
           </form>
         </motion.div>
 

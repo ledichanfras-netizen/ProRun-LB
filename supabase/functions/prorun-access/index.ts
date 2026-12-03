@@ -40,13 +40,26 @@ Deno.serve(async(req:Request)=>{
    return respond({session:signed.data.session,account});
   }
   if(action==='accept'){
-   if(typeof body.token!=='string'||body.token.length<32||!strong(body.password))throw new Error('Informe o convite e uma senha de pelo menos 8 caracteres.');
-   const invitation=check(await admin.from('prorun_invitations').select('*').eq('token_hash',await digest(body.token)).is('accepted_at',null).gt('expires_at',new Date().toISOString()).maybeSingle());
-   if(!invitation)throw new Error('Convite inválido, expirado ou já utilizado. Solicite um novo link ao treinador.');
+   const rawToken=typeof body.token==='string'?body.token.trim():'';
+   if(rawToken.length<32||!strong(body.password))throw new Error('Informe o convite e uma senha de pelo menos 8 caracteres.');
+   const invitation=check(await admin.from('prorun_invitations').select('*').eq('token_hash',await digest(rawToken)).maybeSingle());
+   if(!invitation)throw new Error('Convite inválido ou incompleto. Verifique o link recebido ou solicite um novo link ao treinador.');
+   if(invitation.accepted_at)throw new Error('Este convite já foi utilizado. Entre no aplicativo com seu login/e-mail e a senha criada.');
+   if(new Date(invitation.expires_at).getTime()<=Date.now())throw new Error('Este convite expirou (validade de 7 dias). Solicite um novo link ao treinador.');
+   let existingAccount:any=null;
+   if(invitation.account_id){existingAccount=check(await admin.from('prorun_accounts').select('login').eq('user_id',invitation.account_id).single());}
+   const isRecoveryFallback=Boolean(invitation.account_id&&invitation.email==='recuperacao@accounts.prorunlb.invalid');
    const invitationEmail=invitation.platform_admin&&invitation.email==='admin-bootstrap@accounts.prorunlb.invalid'?body.email:invitation.email;
-   if(typeof invitationEmail!=='string'||!/^\S+@\S+\.\S+$/.test(invitationEmail))throw new Error('Informe seu e-mail para ativar o acesso.');
-   if(!invitation.platform_admin&&(typeof body.email!=='string'||body.email.trim().toLowerCase()!==invitation.email.trim().toLowerCase()))throw new Error('Informe o mesmo e-mail que recebeu o convite.');
-   const claimed=check(await admin.from('prorun_invitations').update({accepted_at:new Date().toISOString()}).eq('id',invitation.id).is('accepted_at',null).select('id').maybeSingle());if(!claimed)throw new Error('Convite já utilizado.');
+   if(!isRecoveryFallback&&(typeof invitationEmail!=='string'||!/^\S+@\S+\.\S+$/.test(invitationEmail)))throw new Error('Informe seu e-mail para ativar o acesso.');
+   if(!invitation.platform_admin&&!isRecoveryFallback&&(typeof body.email!=='string'||body.email.trim().toLowerCase()!==invitation.email.trim().toLowerCase()))throw new Error('Informe o mesmo e-mail que recebeu o convite.');
+   if(isRecoveryFallback&&existingAccount){
+    const provided=typeof body.email==='string'?body.email.trim():'';
+    const userRes=check(await admin.auth.admin.getUserById(invitation.account_id));
+    const matchesLogin=normalize(provided)===normalize(existingAccount.login);
+    const matchesAuthEmail=userRes?.user?.email&&provided.toLowerCase()===userRes.user.email.toLowerCase();
+    if(!matchesLogin&&!matchesAuthEmail)throw new Error('Informe o mesmo login ou e-mail da sua conta para redefinir a senha.');
+   }
+   const claimed=check(await admin.from('prorun_invitations').update({accepted_at:new Date().toISOString()}).eq('id',invitation.id).is('accepted_at',null).select('id').maybeSingle());if(!claimed)throw new Error('Este convite já foi utilizado. Entre no aplicativo com seu login/e-mail e a senha criada.');
    let createdId:string|null=null;
    try{
     if(invitation.account_id){check(await admin.auth.admin.updateUserById(invitation.account_id,{password:body.password}));check(await admin.from('prorun_accounts').update({must_change_password:false}).eq('user_id',invitation.account_id));}
@@ -57,7 +70,7 @@ Deno.serve(async(req:Request)=>{
      check(await admin.from('prorun_accounts').insert({user_id:createdId,login:invitation.platform_admin?'leandro':normalize(invitation.email),name:invitation.name,organization_id:invitation.organization_id,role:invitation.role,athlete_id:invitation.athlete_id,platform_admin:invitation.platform_admin===true}));
     }
    }catch(error){if(createdId)await admin.auth.admin.deleteUser(createdId);await admin.from('prorun_invitations').update({accepted_at:null}).eq('id',invitation.id);throw error;}
-   let login=invitation.platform_admin?'leandro':invitation.email;if(invitation.account_id){const existing=check(await admin.from('prorun_accounts').select('login').eq('user_id',invitation.account_id).single());login=existing.login;check(await admin.rpc('prorun_disable_legacy',{p_login:login}));}return respond({success:true,login,message:'Acesso criado. Entre com seu login e senha.'});
+   let login=invitation.platform_admin?'leandro':invitation.email;if(existingAccount){login=existingAccount.login;check(await admin.rpc('prorun_disable_legacy',{p_login:login}));}return respond({success:true,login,message:'Acesso criado. Entre com seu login e senha.'});
   }
   const token=req.headers.get('Authorization')?.replace(/^Bearer /i,'');
   if(!token)return respond({error:'Entre novamente.'},401);
@@ -75,7 +88,8 @@ Deno.serve(async(req:Request)=>{
   if(!check(await admin.rpc('prorun_billing_check',{p_user:actor.user_id})))return respond({error:'Renove sua mensalidade para gerenciar os acessos.'},403);
   if(action==='list'){
    let q=admin.from('prorun_accounts').select('user_id,organization_id,name,login,role,active,platform_admin,athlete_id');if(!actor.platform_admin)q=q.eq('organization_id',actor.organization_id).eq('role','athlete');
-   return respond({accounts:check(await q.order('name'))});
+   let iq=admin.from('prorun_invitations').select('id,name,email,role,athlete_id,expires_at,accepted_at');if(!actor.platform_admin)iq=iq.eq('organization_id',actor.organization_id).eq('role','athlete');
+   return respond({accounts:check(await q.order('name')),invitations:check(await iq.order('expires_at',{ascending:false}).limit(30))});
   }
   if(action==='toggle'){
    const target=check(await admin.from('prorun_accounts').select('*').eq('user_id',body.userId).single());
@@ -96,7 +110,12 @@ Deno.serve(async(req:Request)=>{
     organization=target.organization_id;athleteId=target.athlete_id;accountId=target.user_id;
    }else if(role==='coach'){
     organization=check(await admin.from('prorun_organizations').insert({name:body.organizationName?.trim()||body.name.trim()}).select('id').single()).id;
-   }else{await scopedAthlete(actor,body.athleteId);athleteId=body.athleteId;const a=check(await admin.from('athletes').select('organization_id').eq('id',athleteId).single());organization=a.organization_id;}
+   }else{
+    await scopedAthlete(actor,body.athleteId);athleteId=body.athleteId;
+    const existingAthleteAccount=check(await admin.from('prorun_accounts').select('user_id').eq('athlete_id',athleteId).maybeSingle());
+    if(existingAthleteAccount)throw new Error('Este aluno já possui acesso cadastrado. Use "Redefinir acesso" na lista abaixo.');
+    const a=check(await admin.from('athletes').select('organization_id').eq('id',athleteId).single());organization=a.organization_id;
+   }
    const raw=crypto.randomUUID().replaceAll('-','')+crypto.randomUUID().replaceAll('-','');
    check(await admin.from('prorun_invitations').insert({token_hash:await digest(raw),organization_id:organization,email:body.email.trim().toLowerCase(),name:body.name.trim(),role,athlete_id:athleteId,account_id:accountId,created_by:actor.user_id}));
    return respond({token:raw,expiresInDays:7});

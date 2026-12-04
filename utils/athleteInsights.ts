@@ -5,7 +5,8 @@ import { calculateShoeStats, formatShoeLabel, isRunningShoeWorkout } from './sho
 import { calculateATL_CTL_TSB, parseWorkoutDurationToMinutes } from './stressModel';
 import { buildCoachOverview, type CoachOverviewRow } from './coachOverview';
 import { getLocalDateString, parseDateString } from './time';
-import { activityDistance, getTrainingActivities } from './trainingActivities';
+import { activityDistance, getTrainingActivities, type TrainingActivity } from './trainingActivities';
+import { uniqueTrainingActivities } from './uniqueTrainingActivities';
 
 export interface RestingHrBaseline {
   latest: number | null;
@@ -124,6 +125,250 @@ export interface CoachTriageItem {
   tooFastEasyCount: number;
   readyForProgression: boolean;
   bucketReasons: string[];
+}
+
+const MIN_VALID_1K_SECONDS = 150; // 02:30/km (world-class ceiling, rejects GPS spikes like 00:08)
+const MAX_VALID_1K_SECONDS = 1200; // 20:00/km
+
+function getActivityDurationMinutes(act: TrainingActivity): number {
+  const manual = parseWorkoutDurationToMinutes(act.actualDuration);
+  if (manual > 0) return manual;
+  const routeSec =
+    act.gpsRoute?.totalDurationSeconds ??
+    act.gpsRoute?.durationSeconds ??
+    act.route?.totalDurationSeconds ??
+    act.route?.durationSeconds ??
+    0;
+  return Number.isFinite(routeSec) && routeSec > 0 ? routeSec / 60 : 0;
+}
+
+function getDeduplicatedCompletedActivities(
+  athlete: Athlete | null | undefined,
+  plan: AthletePlan | null | undefined,
+  today: string
+): TrainingActivity[] {
+  const archivedAsPlans: AthletePlan[] = (athlete?.archivedPlans || []).map((archived) => ({
+    weeks: archived.weeks || [],
+    startDate: archived.startDate,
+    endDate: archived.endDate,
+    specificGoal: archived.specificGoal,
+  }));
+  return uniqueTrainingActivities(plan, archivedAsPlans).filter(
+    (a) => a.completed && a.type !== 'Descanso' && a.date <= today
+  );
+}
+
+function formatTwoDigitPace(seconds: number): string {
+  const rounded = Math.max(1, Math.round(seconds));
+  const mins = Math.floor(rounded / 60);
+  const secs = rounded % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function findBestSliding1kFromSamples(
+  samples: NonNullable<NonNullable<TrainingActivity['gpsRoute']>['telemetrySamples']>
+): number | null {
+  if (!Array.isArray(samples) || samples.length < 2) return null;
+
+  const cleanPoints = samples
+    .filter(
+      (s) =>
+        s &&
+        typeof s.distanceKm === 'number' &&
+        Number.isFinite(s.distanceKm) &&
+        typeof s.durationSeconds === 'number' &&
+        Number.isFinite(s.durationSeconds)
+    )
+    .map((s) => ({ distanceKm: s.distanceKm, durationSeconds: s.durationSeconds }));
+
+  if (cleanPoints.length < 2) return null;
+
+  const ordered =
+    cleanPoints[0].distanceKm > 0.005 && cleanPoints[0].durationSeconds > 0
+      ? [{ distanceKm: 0, durationSeconds: 0 }, ...cleanPoints]
+      : cleanPoints;
+
+  let bestSec = Infinity;
+  let segmentStart = 0;
+
+  for (let right = 1; right < ordered.length; right++) {
+    const prev = ordered[right - 1];
+    const curr = ordered[right];
+    const dKm = curr.distanceKm - prev.distanceKm;
+    const dSec = curr.durationSeconds - prev.durationSeconds;
+
+    // Reset continuity on backward/duplicate jumps, large GPS gaps (>600m), or GPS speed spikes (<2:15/km)
+    if (dKm <= 0 || dSec <= 0 || dKm > 0.6 || (dKm >= 0.03 && dSec / dKm < 135)) {
+      segmentStart = right;
+      continue;
+    }
+
+    if (curr.distanceKm - ordered[segmentStart].distanceKm < 1.0) continue;
+
+    let left = segmentStart;
+    while (left + 1 < right && ordered[left + 1].distanceKm <= curr.distanceKm - 1.0) {
+      left++;
+    }
+
+    const targetStartKm = curr.distanceKm - 1.0;
+    const spanKm = ordered[left + 1].distanceKm - ordered[left].distanceKm;
+    const frac =
+      spanKm > 0
+        ? Math.min(1, Math.max(0, (targetStartKm - ordered[left].distanceKm) / spanKm))
+        : 0;
+    const startSec =
+      ordered[left].durationSeconds +
+      (ordered[left + 1].durationSeconds - ordered[left].durationSeconds) * frac;
+    const split1kSec = curr.durationSeconds - startSec;
+
+    if (split1kSec >= MIN_VALID_1K_SECONDS && split1kSec <= MAX_VALID_1K_SECONDS && split1kSec < bestSec) {
+      bestSec = split1kSec;
+    }
+  }
+
+  return Number.isFinite(bestSec) ? bestSec : null;
+}
+
+export function extractBest1kFromActivity(
+  act: TrainingActivity
+): { seconds: number; paceStr: string } | null {
+  if (!isRunningShoeWorkout(act.type) || act.type === 'Transição') return null;
+
+  const route = act.gpsRoute || act.route;
+  if (!route || route.source === 'manual_or_indoor') return null;
+
+  const distKm = Math.max(activityDistance(act), Number(route.totalDistanceKm) || 0);
+  const totalSec =
+    Number(route.totalDurationSeconds || route.durationSeconds || 0) ||
+    getActivityDurationMinutes(act) * 60;
+
+  if (distKm < 0.98) return null;
+  if (totalSec > 0 && totalSec < MIN_VALID_1K_SECONDS) return null;
+
+  let bestSec = Infinity;
+  let bestPaceStr: string | null = null;
+
+  const splits = Array.isArray(route.kmSplits) ? route.kmSplits : [];
+  let prevSplitTimeSec = 0;
+  const seenIntegerKms = new Set<number>();
+
+  for (let idx = 0; idx < splits.length; idx++) {
+    const split = splits[idx];
+    if (!split || typeof split.km !== 'number' || !Number.isFinite(split.km) || split.km < 1) {
+      continue;
+    }
+
+    // Only integer 1 km splits can count (partial trailing splits like 5.3 km are excluded).
+    if (Math.abs(split.km - Math.round(split.km)) > 0.001) {
+      continue;
+    }
+
+    const kmNum = Math.round(split.km);
+    if (seenIntegerKms.has(kmNum)) {
+      continue;
+    }
+
+    // Legacy GPX parser labeled trailing partial split with next integer km (e.g. km: 6 on 5.2 km run).
+    const isTrailingPartial =
+      idx === splits.length - 1 &&
+      distKm > 0 &&
+      kmNum > Math.floor(distKm + 0.05) &&
+      distKm - (kmNum - 1) < 0.95;
+    if (isTrailingPartial) {
+      continue;
+    }
+
+    let splitDurSec = 0;
+    if (
+      typeof split.durationSeconds === 'number' &&
+      Number.isFinite(split.durationSeconds) &&
+      split.durationSeconds > 0
+    ) {
+      splitDurSec = split.durationSeconds;
+    } else if (
+      typeof split.splitTimeSeconds === 'number' &&
+      Number.isFinite(split.splitTimeSeconds) &&
+      split.splitTimeSeconds > prevSplitTimeSec
+    ) {
+      splitDurSec = split.splitTimeSeconds - prevSplitTimeSec;
+    } else if (
+      typeof split.paceSeconds === 'number' &&
+      Number.isFinite(split.paceSeconds) &&
+      split.paceSeconds > 0
+    ) {
+      splitDurSec = split.paceSeconds;
+    }
+
+    if (
+      typeof split.splitTimeSeconds === 'number' &&
+      Number.isFinite(split.splitTimeSeconds) &&
+      split.splitTimeSeconds > prevSplitTimeSec
+    ) {
+      prevSplitTimeSec = split.splitTimeSeconds;
+    } else if (splitDurSec > 0) {
+      prevSplitTimeSec += splitDurSec;
+    }
+    seenIntegerKms.add(kmNum);
+
+    if (splitDurSec < MIN_VALID_1K_SECONDS || splitDurSec > MAX_VALID_1K_SECONDS) {
+      continue;
+    }
+
+    const parsedPaceSec =
+      typeof split.paceSeconds === 'number' && Number.isFinite(split.paceSeconds) && split.paceSeconds > 0
+        ? split.paceSeconds
+        : split.pace
+        ? parsePaceToMinPerKm(split.pace) * 60
+        : 0;
+
+    if (parsedPaceSec > 0) {
+      if (parsedPaceSec < MIN_VALID_1K_SECONDS || parsedPaceSec > MAX_VALID_1K_SECONDS) {
+        continue;
+      }
+      // Reject partial splits where reported pace disagrees strongly with raw duration.
+      if (Math.abs(parsedPaceSec - splitDurSec) > 25) {
+        continue;
+      }
+    }
+
+    if (splitDurSec < bestSec) {
+      bestSec = splitDurSec;
+      const validRawPace =
+        split.pace &&
+        parsedPaceSec > 0 &&
+        Math.abs(parsedPaceSec - splitDurSec) <= 2
+          ? split.pace
+          : null;
+      bestPaceStr = validRawPace || formatTwoDigitPace(splitDurSec);
+    }
+  }
+
+  const slidingBestSec = route.telemetrySamples?.length
+    ? findBestSliding1kFromSamples(route.telemetrySamples)
+    : null;
+  if (slidingBestSec !== null && slidingBestSec < bestSec) {
+    bestSec = slidingBestSec;
+    bestPaceStr = formatTwoDigitPace(slidingBestSec);
+  }
+
+  // Fallback for ~1 km GPS runs saved without kmSplits or telemetrySamples.
+  if (
+    !Number.isFinite(bestSec) &&
+    distKm >= 0.98 &&
+    distKm <= 1.35 &&
+    totalSec > 0 &&
+    Array.isArray(route.points) &&
+    route.points.length >= 2
+  ) {
+    const estimated1kSec = totalSec / distKm;
+    if (estimated1kSec >= MIN_VALID_1K_SECONDS && estimated1kSec <= MAX_VALID_1K_SECONDS) {
+      bestSec = estimated1kSec;
+      bestPaceStr = formatTwoDigitPace(estimated1kSec);
+    }
+  }
+
+  if (!Number.isFinite(bestSec) || !bestPaceStr) return null;
+  return { seconds: bestSec, paceStr: bestPaceStr };
 }
 
 const getSortedReadinessEntries = (athlete?: Athlete | null, today?: string) => {
@@ -350,11 +595,10 @@ export function computeZoneAdherence(
     if (!minTarget || !maxTarget) continue;
 
     const dist = activityDistance(act);
-    let actualPace = act.gpsRoute?.avgPace ? parsePaceToMinPerKm(act.gpsRoute.avgPace) : 0;
+    const gpsAvgPace = act.gpsRoute?.avgPace ? parsePaceToMinPerKm(act.gpsRoute.avgPace) : 0;
+    let actualPace = gpsAvgPace >= 2 && gpsAvgPace <= 18 ? gpsAvgPace : 0;
     if (!actualPace && dist > 0) {
-      const mins =
-        parseWorkoutDurationToMinutes(act.actualDuration) ||
-        (act.gpsRoute?.totalDurationSeconds ? act.gpsRoute.totalDurationSeconds / 60 : 0);
+      const mins = getActivityDurationMinutes(act);
       if (mins > 0) actualPace = mins / dist;
     }
     if (!actualPace || actualPace < 2 || actualPace > 15) continue;
@@ -422,30 +666,15 @@ export function computeRunnerPassportStats(
   plan: AthletePlan | null | undefined,
   today: string
 ): RunnerPassportStats {
-  const currentVdot = athlete?.metrics?.vdot || 40;
+  const latestAssessment = [...(athlete?.assessmentHistory || [])]
+    .filter((item) => item && typeof item.calculatedVdot === 'number' && Number.isFinite(item.calculatedVdot))
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .pop();
+  const currentVdot = athlete?.metrics?.vdot || latestAssessment?.calculatedVdot || 40;
   const predictions = calculateRacePredictions(currentVdot);
   const levelLabel = predictions[0]?.level || athlete?.experience || 'Intermediário';
 
-  const currentActivities = getTrainingActivities(plan).filter(
-    (a) => a.completed && a.type !== 'Descanso' && a.date <= today
-  );
-  const archivedActivities = (athlete?.archivedPlans || []).flatMap((archived) =>
-    getTrainingActivities({
-      weeks: archived.weeks || [],
-      startDate: archived.startDate,
-      endDate: archived.endDate,
-      specificGoal: archived.specificGoal,
-    } as AthletePlan).filter((a) => a.completed && a.type !== 'Descanso')
-  );
-
-  // Deduplicate by activityId + date when merging archived + active
-  const seen = new Set<string>();
-  const allCompleted = [...archivedActivities, ...currentActivities].filter((item) => {
-    const key = `${item.date}:${item.type}:${activityDistance(item).toFixed(2)}:${item.actualDuration || ''}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const allCompleted = getDeduplicatedCompletedActivities(athlete, plan, today);
 
   let totalCompletedKm = 0;
   let totalRunningMinutes = 0;
@@ -459,29 +688,28 @@ export function computeRunnerPassportStats(
     if (isRunningShoeWorkout(act.type)) {
       totalCompletedKm += dist;
     }
-    const mins =
-      parseWorkoutDurationToMinutes(act.actualDuration) ||
-      (act.gpsRoute?.totalDurationSeconds ? act.gpsRoute.totalDurationSeconds / 60 : 0);
+    const mins = getActivityDurationMinutes(act);
     if (isRunningShoeWorkout(act.type) && mins > 0) {
       totalRunningMinutes += mins;
       if (dist > 0) {
-        pacedKm += dist;
-        pacedMinutes += mins;
+        const sessionPace = mins / dist;
+        if (sessionPace >= 2.0 && sessionPace <= 25.0) {
+          pacedKm += dist;
+          pacedMinutes += mins;
+        }
       }
     }
 
-    for (const split of act.gpsRoute?.kmSplits || []) {
-      const splitSec = split.splitTimeSeconds || split.durationSeconds;
-      if (splitSec && splitSec > 120 && splitSec < best1kSec) {
-        best1kSec = splitSec;
-        gpsBest1k = {
-          label: 'Melhor 1 km (GPS)',
-          distanceKm: 1,
-          timeFormatted: formatTime(splitSec / 60),
-          paceStr: split.pace || formatPaceMinPerKm(splitSec / 60),
-          date: act.date,
-        };
-      }
+    const bestInWorkout = extractBest1kFromActivity(act);
+    if (bestInWorkout && bestInWorkout.seconds < best1kSec) {
+      best1kSec = bestInWorkout.seconds;
+      gpsBest1k = {
+        label: 'Melhor 1 km (GPS)',
+        distanceKm: 1,
+        timeFormatted: formatTime(bestInWorkout.seconds / 60),
+        paceStr: bestInWorkout.paceStr,
+        date: act.date,
+      };
     }
   }
 
@@ -589,15 +817,15 @@ export function buildMonthlyEvolutionReport(
 
   for (const act of completedList) {
     const dist = activityDistance(act);
-    const mins =
-      parseWorkoutDurationToMinutes(act.actualDuration) ||
-      (act.gpsRoute?.totalDurationSeconds ? act.gpsRoute.totalDurationSeconds / 60 : 0);
+    const mins = getActivityDurationMinutes(act);
     if (mins > 0) totalMinutes += mins;
     if (isRunningShoeWorkout(act.type) && dist > 0 && mins > 0) {
-      pacedKm += dist;
-      pacedMinutes += mins;
       const pace = mins / dist;
-      if (dist >= 3 && pace < bestPaceVal) {
+      if (pace >= 2.0 && pace <= 25.0) {
+        pacedKm += dist;
+        pacedMinutes += mins;
+      }
+      if (dist >= 3 && pace >= 2.0 && pace <= 20.0 && pace < bestPaceVal) {
         bestPaceVal = pace;
         bestSessionLabel = `${act.type} ${dist.toFixed(1)} km · ${formatPaceMinPerKm(pace)}`;
       }
@@ -789,8 +1017,9 @@ export function formatShortDateBr(date?: string | null): string {
 
 export function formatHoursMinutes(totalMinutes: number): string {
   if (!Number.isFinite(totalMinutes) || totalMinutes <= 0) return '0m';
-  const h = Math.floor(totalMinutes / 60);
-  const m = Math.round(totalMinutes % 60);
+  const rounded = Math.round(totalMinutes);
+  const h = Math.floor(rounded / 60);
+  const m = rounded % 60;
   if (h === 0) return `${m}m`;
   return `${h}h ${String(m).padStart(2, '0')}m`;
 }
@@ -1001,25 +1230,7 @@ export function computeProgressTrackingSummary(
       ? Math.round((assessmentSeries[assessmentSeries.length - 1].indexValue - assessmentSeries[0].indexValue) * 10) / 10
       : null;
 
-  const currentActivities = getTrainingActivities(plan).filter(
-    (a) => a.completed && a.type !== 'Descanso' && a.date <= today
-  );
-  const archivedActivities = (athlete?.archivedPlans || []).flatMap((archived) =>
-    getTrainingActivities({
-      weeks: archived.weeks || [],
-      startDate: archived.startDate,
-      endDate: archived.endDate,
-      specificGoal: archived.specificGoal,
-    } as AthletePlan).filter((a) => a.completed && a.type !== 'Descanso')
-  );
-
-  const seen = new Set<string>();
-  const allCompleted = [...archivedActivities, ...currentActivities].filter((item) => {
-    const key = `${item.date}:${item.type}:${activityDistance(item).toFixed(2)}:${item.actualDuration || ''}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const allCompleted = getDeduplicatedCompletedActivities(athlete, plan, today);
 
   // Build last 6 months series ending at today's month
   const [todayYear, todayMonth] = today.split('-').map(Number);
@@ -1044,15 +1255,16 @@ export function computeProgressTrackingSummary(
 
   for (const act of allCompleted) {
     const dist = isRunningShoeWorkout(act.type) ? activityDistance(act) : 0;
-    const mins =
-      parseWorkoutDurationToMinutes(act.actualDuration) ||
-      (act.gpsRoute?.totalDurationSeconds ? act.gpsRoute.totalDurationSeconds / 60 : 0);
+    const mins = getActivityDurationMinutes(act);
 
     totalDistanceKm += dist;
     if (mins > 0) totalMinutes += mins;
     if (isRunningShoeWorkout(act.type) && dist > 0 && mins > 0) {
-      pacedKm += dist;
-      pacedMinutes += mins;
+      const sessionPace = mins / dist;
+      if (sessionPace >= 2.0 && sessionPace <= 25.0) {
+        pacedKm += dist;
+        pacedMinutes += mins;
+      }
     }
 
     const mKey = act.date.slice(0, 7);

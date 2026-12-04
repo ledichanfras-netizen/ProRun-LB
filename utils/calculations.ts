@@ -7,8 +7,10 @@ export const parseTime = (timeStr: string): number => {
 };
 
 export const formatTime = (minutes: number): string => {
-  const m = Math.floor(minutes);
-  const s = Math.round((minutes - m) * 60);
+  if (!Number.isFinite(minutes) || minutes < 0) return '0:00';
+  const totalSec = Math.round(minutes * 60);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
   return `${m}:${s < 10 ? '0' + s : s}`;
 };
 
@@ -173,9 +175,10 @@ export const calculateRacePredictions = (vdot: number): RacePrediction[] => {
 
   return distances.map(item => {
     const timeInMinutes = estimateTimeForDistance(vdot, item.meters);
-    const h = Math.floor(timeInMinutes / 60);
-    const m = Math.floor(timeInMinutes % 60);
-    const s = Math.round((timeInMinutes % 1) * 60);
+    const totalSec = Math.max(0, Math.round(timeInMinutes * 60));
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
     
     let timeStr = '';
     if (h > 0) {
@@ -185,8 +188,9 @@ export const calculateRacePredictions = (vdot: number): RacePrediction[] => {
     }
 
     const paceInMinutes = timeInMinutes / item.dist;
-    const paceM = Math.floor(paceInMinutes);
-    const paceS = Math.floor((paceInMinutes - paceM) * 60);
+    const paceTotalSec = Math.max(0, Math.round(paceInMinutes * 60));
+    const paceM = Math.floor(paceTotalSec / 60);
+    const paceS = paceTotalSec % 60;
     const paceStr = `${paceM}:${paceS < 10 ? '0' + paceS : paceS}/km`;
     
     const speed = (60 / paceInMinutes).toFixed(1);
@@ -216,8 +220,9 @@ export const formatDistanceTime = (seconds: number): string => {
   if (seconds < 60) {
     return `${seconds.toFixed(1)}s`;
   }
-  const m = Math.floor(seconds / 60);
-  const s = Math.round(seconds % 60);
+  const totalSec = Math.round(seconds);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
   return `${m}m ${s < 10 ? '0' + s : s}s`;
 };
 
@@ -269,8 +274,9 @@ export const calculateDanielsSprintsByPaces = (
   }
 
   const formatPaceStr = (paceMin: number): string => {
-    const m = Math.floor(paceMin);
-    const s = Math.floor((paceMin - m) * 60);
+    const totalSec = Math.max(0, Math.round(paceMin * 60));
+    const m = Math.floor(totalSec / 60);
+    const s = totalSec % 60;
     return `${m}:${s < 10 ? '0' + s : s}/km`;
   };
 

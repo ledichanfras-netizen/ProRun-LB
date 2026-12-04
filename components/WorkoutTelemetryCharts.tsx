@@ -50,11 +50,21 @@ export const WorkoutTelemetryCharts: React.FC<WorkoutTelemetryChartsProps> = ({
     hasIntervals ? 'tiros' : 'splits'
   );
 
-  // Find best (fastest) split
-  const bestSplitIndex = kmSplits.reduce((bestIdx, split, idx, arr) => {
-    if (bestIdx === -1) return idx;
-    return split.paceSeconds < arr[bestIdx].paceSeconds ? idx : bestIdx;
-  }, -1);
+  // Find best (fastest) full 1 km split, avoiding partial tail splits and GPS spike artifacts
+  const bestSplitIndex = (() => {
+    const validFullIdx = kmSplits.reduce((bestIdx, split, idx, arr) => {
+      const isFullKm = Number.isInteger(split.km) && split.paceSeconds >= 150 && split.paceSeconds <= 1200;
+      if (!isFullKm) return bestIdx;
+      if (bestIdx === -1) return idx;
+      return split.paceSeconds < arr[bestIdx].paceSeconds ? idx : bestIdx;
+    }, -1);
+    if (validFullIdx !== -1) return validFullIdx;
+    return kmSplits.reduce((bestIdx, split, idx, arr) => {
+      if (split.paceSeconds < 120) return bestIdx;
+      if (bestIdx === -1) return idx;
+      return split.paceSeconds < arr[bestIdx].paceSeconds ? idx : bestIdx;
+    }, -1);
+  })();
 
   // Format seconds to mm:ss for axis & tooltip
   const formatSecToMinSec = (sec: number) => {

@@ -212,7 +212,9 @@ export default function AthleteProfile() {
               <Gauge className="w-3.5 h-3.5 text-purple-500" /> Melhor parcial 1K
             </p>
             <p className="text-2xl font-black tabular-nums mt-1.5">
-              {passport.gpsBest1k ? passport.gpsBest1k.paceStr : '--:--/km'}
+              {passport.gpsBest1k
+                ? (passport.gpsBest1k.paceStr.includes('/km') ? passport.gpsBest1k.paceStr : `${passport.gpsBest1k.paceStr}/km`)
+                : '--:--/km'}
             </p>
             <p className={`text-xs mt-1 tabular-nums ${muted}`}>
               {passport.gpsBest1k

@@ -457,3 +457,177 @@ test('computeProgressTrackingSummary builds real assessment evolution, 6-month v
   assert.equal(summary.strengthExercises[0].name, 'Agachamento Búlgaro');
   assert.equal(summary.strengthExercises[0].latestLoad, '16 kg');
 });
+
+test('computeRunnerPassportStats rejects 00:08 GPS spike/partial splits and finds true fastest cumulative 1K', async () => {
+  const { formatHoursMinutes } = await import('../utils/athleteInsights');
+  const { formatTime } = await import('../utils/calculations');
+
+  assert.equal(formatHoursMinutes(119.8), '2h 00m');
+  assert.equal(formatTime(4.995), '5:00');
+
+  const athlete = makeAthlete({
+    archivedPlans: [
+      {
+        id: 'arch-old',
+        name: 'Ciclo Antigo',
+        startDate: '2026-10-01',
+        endDate: '2026-10-31',
+        specificGoal: '10K',
+        archivedAt: '2026-11-01',
+        weeks: [
+          {
+            id: 'w-old',
+            phase: 'Base',
+            weekNumber: 1,
+            totalVolume: 6,
+            isVisible: true,
+            workouts: [
+              // Cycling GPS split should never count toward runner 1K PR
+              {
+                day: 'Domingo',
+                date: '2026-10-11',
+                type: 'Ciclismo',
+                distance: 20,
+                actualDistance: 20,
+                actualDuration: '40:00',
+                completed: true,
+                gpsRoute: {
+                  totalDistanceKm: 20,
+                  totalDurationSeconds: 2400,
+                  avgPace: '02:00',
+                  source: 'live_gps',
+                  recordedAt: '2026-10-11T08:00:00Z',
+                  kmSplits: [{ km: 1, durationSeconds: 120, splitTimeSeconds: 120, pace: '02:00', paceSeconds: 120 }],
+                },
+              },
+              // Reproduces the 00:08 bug: partial/glitch split with cumulative splitTimeSeconds > 120
+              {
+                day: 'Segunda',
+                date: '2026-10-12',
+                type: 'Rodagem',
+                distance: 2,
+                actualDistance: 2.13,
+                actualDuration: '11:01',
+                completed: true,
+                gpsRoute: {
+                  totalDistanceKm: 2.13,
+                  totalDurationSeconds: 661,
+                  avgPace: '05:10',
+                  source: 'live_gps',
+                  recordedAt: '2026-10-12T08:00:00Z',
+                  kmSplits: [
+                    { km: 1, durationSeconds: 330, splitTimeSeconds: 330, pace: '05:30', paceSeconds: 330 },
+                    { km: 2, durationSeconds: 8, splitTimeSeconds: 210, pace: '00:08', paceSeconds: 8 },
+                    { km: 2.1, durationSeconds: 1, splitTimeSeconds: 661, pace: '00:08', paceSeconds: 8 },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+
+  const plan: AthletePlan = {
+    startDate: '2026-11-23',
+    weeks: [
+      {
+        id: 'w1',
+        phase: 'Construção',
+        weekNumber: 1,
+        totalVolume: 5,
+        isVisible: true,
+        workouts: [
+          {
+            day: 'Quarta',
+            date: '2026-11-25',
+            type: 'Limiar',
+            distance: 5,
+            actualDistance: 5.25,
+            actualDuration: '26:10',
+            completed: true,
+            gpsRoute: {
+              totalDistanceKm: 5.25,
+              totalDurationSeconds: 1570,
+              avgPace: '04:59',
+              source: 'live_gps',
+              recordedAt: '2026-11-25T07:00:00Z',
+              // Cumulative splitTimeSeconds on KM 2 (605s) and KM 3 (875s); fastest split is KM 3 (270s = 04:30)
+              // Plus a legacy mislabeled trailing partial split (km: 6 on 5.25 km run, 160s for 0.25km = 10:40/km)
+              kmSplits: [
+                { km: 1, durationSeconds: 335, splitTimeSeconds: 335, pace: '05:35', paceSeconds: 335 },
+                { km: 2, durationSeconds: 290, splitTimeSeconds: 625, pace: '04:50', paceSeconds: 290 },
+                { km: 3, durationSeconds: 270, splitTimeSeconds: 895, pace: '04:30', paceSeconds: 270 },
+                { km: 4, durationSeconds: 300, splitTimeSeconds: 1195, pace: '05:00', paceSeconds: 300 },
+                { km: 5, durationSeconds: 215, splitTimeSeconds: 1410, pace: '03:35', paceSeconds: 215 }, //Wait: 3:35 -> faster! Let's make KM 5 slower so KM 3 wins, or expect 03:35? Let's make KM 5 = 315s so KM 3 (04:30) is unambiguously best
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+  // Adjust KM 5 to 315s and add trailing partial split km: 6 (160s for 0.25 km -> pace 10:40)
+  plan.weeks[0].workouts[0].gpsRoute!.kmSplits![4] = { km: 5, durationSeconds: 315, splitTimeSeconds: 1510, pace: '05:15', paceSeconds: 315 };
+  plan.weeks[0].workouts[0].gpsRoute!.kmSplits!.push({ km: 6, durationSeconds: 160, splitTimeSeconds: 1670, pace: '10:40', paceSeconds: 640 });
+
+  const stats = computeRunnerPassportStats(athlete, plan, today);
+  assert.equal(stats.gpsBest1k?.paceStr, '04:30');
+  assert.equal(stats.gpsBest1k?.date, '2026-11-25');
+});
+
+test('computeRunnerPassportStats finds best continuous 1K across KM boundary from telemetrySamples while ignoring GPS spikes', () => {
+  const athlete = makeAthlete();
+  const plan: AthletePlan = {
+    startDate: '2026-11-23',
+    weeks: [
+      {
+        id: 'w1',
+        phase: 'Construção',
+        weekNumber: 1,
+        totalVolume: 3,
+        isVisible: true,
+        workouts: [
+          {
+            day: 'Sexta',
+            date: '2026-11-27',
+            type: 'Intervalado',
+            distance: 3,
+            actualDistance: 3,
+            actualDuration: '14:30',
+            completed: true,
+            gpsRoute: {
+              totalDistanceKm: 3,
+              totalDurationSeconds: 870,
+              avgPace: '04:50',
+              source: 'live_gps',
+              recordedAt: '2026-11-27T07:00:00Z',
+              // KM 1 = 5:30, KM 2 = 4:50, KM 3 = 4:10? Wait: 0.5..1.5 km is fast 4:00 (240s) even if KM 1 is 5:00 & KM 2 is 4:40
+              kmSplits: [
+                { km: 1, durationSeconds: 300, splitTimeSeconds: 300, pace: '05:00', paceSeconds: 300 },
+                { km: 2, durationSeconds: 280, splitTimeSeconds: 580, pace: '04:40', paceSeconds: 280 },
+                { km: 3, durationSeconds: 290, splitTimeSeconds: 870, pace: '04:50', paceSeconds: 290 },
+              ],
+              telemetrySamples: [
+                { distanceKm: 0.0, durationSeconds: 0, paceSeconds: 360, paceFormatted: '06:00', cadenceSpm: 168, calories: 0 },
+                { distanceKm: 0.5, durationSeconds: 180, paceSeconds: 360, paceFormatted: '06:00', cadenceSpm: 168, calories: 30 },
+                { distanceKm: 1.0, durationSeconds: 300, paceSeconds: 300, paceFormatted: '05:00', cadenceSpm: 175, calories: 60 },
+                { distanceKm: 1.5, durationSeconds: 420, paceSeconds: 280, paceFormatted: '04:40', cadenceSpm: 180, calories: 90 },
+                // Continuous 0.5km -> 1.5km is 1.0 km in 240s (04:00)!
+                // Inject a GPS teleport spike at 1.8km in +2s (must be ignored by anti-spike filter)
+                { distanceKm: 1.8, durationSeconds: 422, paceSeconds: 234, paceFormatted: '03:54', cadenceSpm: 180, calories: 110 },
+                { distanceKm: 2.0, durationSeconds: 580, paceSeconds: 290, paceFormatted: '04:50', cadenceSpm: 174, calories: 120 },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+
+  const stats = computeRunnerPassportStats(athlete, plan, today);
+  assert.equal(stats.gpsBest1k?.paceStr, '04:00');
+  assert.equal(stats.gpsBest1k?.date, '2026-11-27');
+});
+

@@ -934,10 +934,16 @@ export const GpsWorkoutTracker: React.FC<GpsWorkoutTrackerProps> = ({
                 const currentKmInteger = Math.floor(newDist);
                 if (currentKmInteger > lastAnnouncedKmRef.current) {
                   for (let km = lastAnnouncedKmRef.current + 1; km <= currentKmInteger; km++) {
-                    const crossing = crossingSeconds(
-                      { seconds: paceWindowRef.current[paceWindowRef.current.length - 1]?.seconds ?? curDuration - timeDiffSec, kilometers: prev },
+                    const lastSampleSec = paceWindowRef.current[paceWindowRef.current.length - 1]?.seconds;
+                    const anchorSec =
+                      lastSampleSec !== undefined && lastSampleSec < curDuration
+                        ? lastSampleSec
+                        : Math.max(0, curDuration - Math.max(1, timeDiffSec));
+                    const rawCrossing = crossingSeconds(
+                      { seconds: anchorSec, kilometers: prev },
                       { seconds: curDuration, kilometers: newDist }, km);
-                    const splitDur = Math.max(0.001, crossing - lastKmSplitDurationRef.current);
+                    const crossing = Math.max(lastKmSplitDurationRef.current + 1, rawCrossing);
+                    const splitDur = Math.max(1, crossing - lastKmSplitDurationRef.current);
                     const splitPace = formatPace(splitDur, 1);
                     const splitKcal = calculateRunningCalories(athleteWeight, 1);
 
@@ -1134,12 +1140,12 @@ export const GpsWorkoutTracker: React.FC<GpsWorkoutTrackerProps> = ({
     const finalAvgCadence = cadenceTrackerRef.current.getAverageCadence() || undefined;
     const finalCalories = currentCalories || calculateRunningCalories(athleteWeight, finalDistance, elevationGainMeters);
 
-    // If there is any remaining distance after last integer KM (e.g. 5.35 km -> 0.35 km final split)
-    if (finalDistance - lastAnnouncedKmRef.current > 0.01) {
-      const remainingDist = finalDistance - lastAnnouncedKmRef.current;
-      const remainingSec = Math.max(1, finalDuration - lastKmSplitDurationRef.current);
+    // If there is meaningful remaining distance (>= 50m, >= 3s) after last integer KM
+    const remainingDist = finalDistance - lastAnnouncedKmRef.current;
+    const remainingSec = finalDuration - lastKmSplitDurationRef.current;
+    if (remainingDist >= 0.05 && remainingSec >= 3) {
       kmSplitsRef.current.push({
-        km: Number((lastAnnouncedKmRef.current + remainingDist).toFixed(1)),
+        km: Number((lastAnnouncedKmRef.current + remainingDist).toFixed(2)),
         durationSeconds: remainingSec,
         splitTimeSeconds: finalDuration,
         pace: formatPace(remainingSec, remainingDist),

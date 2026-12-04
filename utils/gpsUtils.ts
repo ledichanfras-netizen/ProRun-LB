@@ -330,10 +330,11 @@ export function parseGpxFile(gpxXmlText: string, weightKg = 70, structuredWorkou
     previousSeconds = elapsed;
   }
   const finalDistance = totalDistanceKm - (nextKm - 1);
-  if (totalDurationSeconds > lastCrossing && finalDistance > 0.01) {
-    const duration = totalDurationSeconds - lastCrossing;
-    kmSplits.push({ km: nextKm, durationSeconds: duration, splitTimeSeconds: totalDurationSeconds,
-      pace: formatPace(duration, finalDistance), paceSeconds: Math.round(duration / finalDistance),
+  const finalDuration = totalDurationSeconds - lastCrossing;
+  if (finalDuration >= 3 && finalDistance >= 0.05) {
+    const partialKmLabel = finalDistance >= 0.999 ? nextKm : Number(totalDistanceKm.toFixed(2));
+    kmSplits.push({ km: partialKmLabel, durationSeconds: finalDuration, splitTimeSeconds: totalDurationSeconds,
+      pace: formatPace(finalDuration, finalDistance), paceSeconds: Math.round(finalDuration / finalDistance),
       avgCadence: splitCadCount > 0 ? Math.round(splitCadSum / splitCadCount) : undefined,
       avgHeartRate: splitHrCount > 0 ? Math.round(splitHrSum / splitHrCount) : undefined,
       calories: calculateRunningCalories(weightKg, finalDistance) });

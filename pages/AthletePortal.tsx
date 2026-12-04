@@ -662,8 +662,10 @@ const AthletePortal: React.FC = () => {
     if(isLoading||planLoadError||!yesterdayWorkout||yesterdayWorkout.isDescanso||yesterdayWorkout.workout.completed)return;
     if(activities.some(run=>run.completed&&run.isFreeRun&&run.date===yesterdayWorkout.date))return;
     const key=`notif_missed_${activeAthlete.id}_${yesterdayWorkout.date}`;
-    if(localStorage.getItem(key))return;
-    localStorage.setItem(key,'true');
+    try{
+      if(localStorage.getItem(key))return;
+      localStorage.setItem(key,'true');
+    }catch{}
     addNotification({title:'Treino de ontem sem conclusão registrada',message:`Não há conclusão registrada para ${activeAthlete.name} (${yesterdayWorkout.workout.type}, ${yesterdayWorkout.date.split('-').reverse().join('/')}). Confira o registro com o atleta.`,type:'warning',category:'workout',link:'/'});
   },[activeAthlete.id,yesterdayWorkout,calendarToday,isLoading,planLoadError,addNotification]);
 

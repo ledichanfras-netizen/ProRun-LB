@@ -9,6 +9,7 @@ import SplashScreen from './components/SplashScreen';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { RefreshCw } from 'lucide-react';
 import { AnimatePresence } from 'framer-motion';
+import { EVICTABLE_CACHE_KEYS, safeGetLocalStorage, safeRemoveLocalStorage, safeSetLocalStorage } from './utils/safeStorage';
 
 // Common pages always available
 import Dashboard from './pages/Dashboard';
@@ -29,7 +30,6 @@ const ProgressTracking = lazy(() => import('./pages/ProgressTracking'));
 const Subscriptions = lazy(() => import('./pages/Subscriptions'));
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean; error: Error | null }> {
-// ... existing constructor and methods ...
   constructor(props: { children: ReactNode }) {
     super(props);
     this.state = { hasError: false, error: null };
@@ -41,6 +41,9 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boole
 
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error("ErrorBoundary caught an error", error, errorInfo);
+    if (error?.name === 'QuotaExceededError' || /quota/i.test(error?.message || '')) {
+      EVICTABLE_CACHE_KEYS.forEach((key) => safeRemoveLocalStorage(key));
+    }
   }
 
   render() {
@@ -49,7 +52,6 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boole
         <div className="flex flex-col items-center justify-center min-h-screen bg-[#020617] p-6 text-center text-white">
           <div className="bg-red-500/10 p-8 rounded-[3rem] border border-red-500/20 mb-8 max-w-md w-full">
             <h2 className="text-2xl font-black uppercase italic tracking-tighter mb-4">Ops! Algo deu errado</h2>
-// ... rest of error boundary ...
             <p className="text-slate-400 text-sm font-medium italic mb-6">
               Ocorreu um erro técnico inesperado ao renderizar este módulo. Nossa equipe foi notificada.
             </p>
@@ -57,7 +59,10 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boole
               {this.state.error?.toString()}
             </div>
             <button 
-              onClick={() => window.location.reload()}
+              onClick={() => {
+                EVICTABLE_CACHE_KEYS.forEach((key) => safeRemoveLocalStorage(key));
+                window.location.reload();
+              }}
               className="w-full bg-emerald-500 text-emerald-950 py-4 rounded-2xl font-black text-xs uppercase italic tracking-widest shadow-lg shadow-emerald-500/20"
             >
               RECARREGAR APLICATIVO
@@ -176,7 +181,7 @@ function AppContent() {
   useEffect(() => {
     // Check onboarding only for athletes
     if (userRole === 'athlete') {
-      const completed = localStorage.getItem('proRun_onboarding_completed');
+      const completed = safeGetLocalStorage('proRun_onboarding_completed');
       if (!completed) {
         setShowOnboarding(true);
       }
@@ -186,7 +191,7 @@ function AppContent() {
   }, [userRole]);
 
   const handleOnboardingComplete = () => {
-    localStorage.setItem('proRun_onboarding_completed', 'true');
+    safeSetLocalStorage('proRun_onboarding_completed', 'true');
     setShowOnboarding(false);
   };
 

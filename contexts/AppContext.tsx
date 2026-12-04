@@ -18,6 +18,14 @@ import { calculateShoeStats, getNewShoeWearAlert, getWorkoutShoeId } from '../ut
 import { swapWorkoutsInPlan } from '../utils/planSchedule';
 import { acceptPrescriptionReview, isPrescriptionReviewAccepted } from '../utils/prescriptionReviewAcceptance';
 import { buildAuthoritativeCoachFeedbackUpdate, buildAuthoritativeFreeRunPlan, buildAuthoritativeWorkoutPlanUpdate } from '../utils/planWorkoutSave';
+import {
+  compactAthletePlansForCache,
+  compactAthletesForCache,
+  safeGetLocalStorage,
+  safeRemoveLocalStorage,
+  safeSetCacheJson,
+  safeSetLocalStorage,
+} from '../utils/safeStorage';
 
 interface AppContextType {
 // ... existing types ...
@@ -145,19 +153,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   const [billingNotices,setBillingNotices]=useState<AppNotification[]>([]);
   const [billingAlerts,setBillingAlerts]=useState<BillingAlert[]>([]);
   const [theme, setThemeState] = useState<'dark' | 'light'>(() => {
-    const saved = localStorage.getItem('proRun_theme');
+    const saved = safeGetLocalStorage('proRun_theme');
     return (saved === 'light' || saved === 'dark') ? saved : 'dark';
   });
 
   const setTheme = useCallback((newTheme: 'dark' | 'light') => {
     setThemeState(newTheme);
-    localStorage.setItem('proRun_theme', newTheme);
+    safeSetLocalStorage('proRun_theme', newTheme);
   }, []);
 
   const toggleTheme = useCallback(() => {
     setThemeState(prev => {
       const next = prev === 'dark' ? 'light' : 'dark';
-      localStorage.setItem('proRun_theme', next);
+      safeSetLocalStorage('proRun_theme', next);
       return next;
     });
   }, []);
@@ -174,7 +182,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const logout = useCallback(async () => {
     // Guard: Only proceed if actually logged in to prevent infinite reload loops
-    if (!localStorage.getItem('proRun_userRole') && !userRole && !accountRef.current) {
+    if (!safeGetLocalStorage('proRun_userRole') && !userRole && !accountRef.current) {
       return;
     }
     accountRef.current=null;setUserRole(null);setAccount(null);setAthletes([]);setAthletePlans({});
@@ -193,10 +201,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
     try {
       clearStaleAuthStorage();
-      const preservedTheme = localStorage.getItem('proRun_theme');
+      const preservedTheme = safeGetLocalStorage('proRun_theme');
       localStorage.clear();
       if (preservedTheme === 'light' || preservedTheme === 'dark') {
-        localStorage.setItem('proRun_theme', preservedTheme);
+        safeSetLocalStorage('proRun_theme', preservedTheme);
       }
     } catch (e) {
       console.warn("localStorage cleanup failed:", e);
@@ -218,12 +226,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const latest=(await safeGetSession()).data.session;
       if(latest?.user.id!==verified.user_id)return;
       accountRef.current=verified;
-      const owner=localStorage.getItem('proRun_cache_owner');
+      const owner=safeGetLocalStorage('proRun_cache_owner');
       if(owner!==verified.user_id){
-        Object.keys(localStorage).filter(k=>k.startsWith('proRun_')||k.startsWith('prorun_')).forEach(k=>localStorage.removeItem(k));
+        try{
+          Object.keys(localStorage).filter(k=>k.startsWith('proRun_')||k.startsWith('prorun_')).forEach(k=>safeRemoveLocalStorage(k));
+        }catch{}
         setAthletes([]);setAthletePlans({});setWorkouts(DEFAULT_WORKOUTS);setTemplates([]);setNotifications([]);setSelectedAthleteId(null);
       }
-      localStorage.setItem('proRun_cache_owner',verified.user_id);
+      safeSetLocalStorage('proRun_cache_owner',verified.user_id);
       setAccount(verified);setUserRole(verified.role);
       if(verified.role==='athlete')setSelectedAthleteId(verified.athlete_id);
     }catch(error){
@@ -246,7 +256,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   },[]);
 
   useEffect(() => {
-    localStorage.setItem('proRun_notifications', JSON.stringify(notifications));
+    safeSetCacheJson('proRun_notifications', notifications);
   }, [notifications]);
 
   useEffect(()=>{
@@ -326,7 +336,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   useEffect(() => {
-    localStorage.setItem('proRun_templates', JSON.stringify(templates));
+    safeSetCacheJson('proRun_templates', templates);
   }, [templates]);
 
   const saveTemplate = async (templateData: Omit<TrainingTemplate, 'id'>) => {
@@ -388,9 +398,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if(!account||account.must_change_password){setIsLoading(false);return;}
     const requestAccount=account.user_id;
     // Check cache first to avoid flickering
-    const cachedAthletes = localStorage.getItem('proRun_cached_athletes');
-    const cachedWorkouts = localStorage.getItem('proRun_cached_workouts');
-    const cachedPlans = localStorage.getItem('proRun_cached_athletePlans');
+    const cachedAthletes = safeGetLocalStorage('proRun_cached_athletes');
+    const cachedWorkouts = safeGetLocalStorage('proRun_cached_workouts');
+    const cachedPlans = safeGetLocalStorage('proRun_cached_athletePlans');
 
     if (cachedAthletes) {
       try { setAthletes(JSON.parse(cachedAthletes)); } catch (e) {}
@@ -444,14 +454,14 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         console.log(`[Sync] ${athletesRes.data.length} atletas sincronizados.`);
         const fetchedAthletes = athletesRes.data.map((row: any) => ({...row.data,organizationId:row.organization_id}));
         setAthletes(fetchedAthletes);
-        localStorage.setItem('proRun_cached_athletes', JSON.stringify(fetchedAthletes));
+        safeSetCacheJson('proRun_cached_athletes', fetchedAthletes, compactAthletesForCache);
       }
       
       if (workoutsRes.data && !workoutsRes.error) {
         console.log(`[Sync] ${workoutsRes.data.length} treinos sincronizados.`);
         const fetchedWorkouts = workoutsRes.data.map((row: any) => row.data);
         setWorkouts(fetchedWorkouts);
-        localStorage.setItem('proRun_cached_workouts', JSON.stringify(fetchedWorkouts));
+        safeSetCacheJson('proRun_cached_workouts', fetchedWorkouts);
       }
       
       if (!plansRes.error && Array.isArray(plansRes.data)) {
@@ -511,7 +521,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
         });
         setAthletePlans(plans);
-        localStorage.setItem('proRun_cached_athletePlans', JSON.stringify(plans));
+        safeSetCacheJson('proRun_cached_athletePlans', plans, compactAthletePlansForCache);
 
         // Auto-heal and reconcile athlete gamification (streaks, KM real, total workouts, level)
         setAthletes(prevAthletes => {
@@ -528,7 +538,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
             return ath;
           });
           if (hasChanges) {
-            localStorage.setItem('proRun_cached_athletes', JSON.stringify(reconciled));
+            safeSetCacheJson('proRun_cached_athletes', reconciled, compactAthletesForCache);
           }
           return hasChanges ? reconciled : prevAthletes;
         });
@@ -550,35 +560,35 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   useEffect(() => {
     if (userRole) {
-      localStorage.setItem('proRun_userRole', userRole);
+      safeSetLocalStorage('proRun_userRole', userRole);
     } else {
-      localStorage.removeItem('proRun_userRole');
+      safeRemoveLocalStorage('proRun_userRole');
     }
   }, [userRole]);
 
   useEffect(() => {
     if (selectedAthleteId) {
-      localStorage.setItem('proRun_selectedAthleteId', selectedAthleteId);
+      safeSetLocalStorage('proRun_selectedAthleteId', selectedAthleteId);
     } else {
-      localStorage.removeItem('proRun_selectedAthleteId');
+      safeRemoveLocalStorage('proRun_selectedAthleteId');
     }
   }, [selectedAthleteId]);
 
   useEffect(() => {
     if (athletes && athletes.length > 0) {
-      localStorage.setItem('proRun_cached_athletes', JSON.stringify(athletes));
+      safeSetCacheJson('proRun_cached_athletes', athletes, compactAthletesForCache);
     }
   }, [athletes]);
 
   useEffect(() => {
     if (workouts && workouts.length > 0) {
-      localStorage.setItem('proRun_cached_workouts', JSON.stringify(workouts));
+      safeSetCacheJson('proRun_cached_workouts', workouts);
     }
   }, [workouts]);
 
   useEffect(() => {
     if (athletePlans && Object.keys(athletePlans).length > 0) {
-      localStorage.setItem('proRun_cached_athletePlans', JSON.stringify(athletePlans));
+      safeSetCacheJson('proRun_cached_athletePlans', athletePlans, compactAthletePlansForCache);
     }
   }, [athletePlans]);
 
@@ -759,7 +769,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const newItems = DEFAULT_WORKOUTS.filter(w => !existingIds.has(w.id));
       const combined = [...prev, ...newItems];
       const result = combined.length > 0 ? combined : DEFAULT_WORKOUTS;
-      localStorage.setItem('proRun_cached_workouts', JSON.stringify(result));
+      safeSetCacheJson('proRun_cached_workouts', result);
       return result;
     });
 

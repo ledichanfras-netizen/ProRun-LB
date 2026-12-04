@@ -106,6 +106,17 @@ export const exportElementAsImage = async (
   }
 
   try {
+    const liveWebglCanvases = Array.from(
+      element.querySelectorAll('canvas[data-maplibre-canvas="true"]')
+    ) as HTMLCanvasElement[];
+    const webglSnapshots = liveWebglCanvases.map((c) => {
+      try {
+        return c.toDataURL('image/png');
+      } catch {
+        return '';
+      }
+    });
+
     // 1. Tenta html2canvas
     try {
       const canvas = await html2canvas(element, {
@@ -114,6 +125,24 @@ export const exportElementAsImage = async (
         allowTaint: false, // DO NOT allow taint, prevents security error during canvas export
         backgroundColor: transparent ? null : '#ffffff',
         logging: false,
+        onclone: (clonedDoc) => {
+          if (!webglSnapshots.length) return;
+          const clonedCanvases = Array.from(
+            clonedDoc.querySelectorAll('canvas[data-maplibre-canvas="true"]')
+          ) as HTMLCanvasElement[];
+          clonedCanvases.forEach((clonedCanvas, idx) => {
+            const snap = webglSnapshots[idx];
+            if (!snap || !clonedCanvas.parentNode) return;
+            const img = clonedDoc.createElement('img');
+            img.src = snap;
+            img.alt = 'Mapa 3D';
+            img.style.width = clonedCanvas.style.width || '100%';
+            img.style.height = clonedCanvas.style.height || '100%';
+            img.style.display = 'block';
+            img.style.objectFit = 'cover';
+            clonedCanvas.parentNode.replaceChild(img, clonedCanvas);
+          });
+        },
       });
 
       const dataUrl = canvas.toDataURL(mimeType, 0.98);

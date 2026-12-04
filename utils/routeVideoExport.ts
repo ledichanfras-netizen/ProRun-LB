@@ -31,7 +31,10 @@ export async function encodeRouteVideo(canvas:HTMLCanvasElement,scene:RouteVideo
   await wait(output.start());onStage('recording');
   const count=Math.round(seconds*ROUTE_VIDEO_FPS);
   for(let frame=0;frame<count;frame++){
-   check();scene.draw(canvas,routeAnimationProgress(frame/ROUTE_VIDEO_FPS,seconds));
+   check();
+   const p=routeAnimationProgress(frame/ROUTE_VIDEO_FPS,seconds);
+   if(scene.prepareFrame)await wait(scene.prepareFrame(p,undefined,undefined,undefined,controller.signal));
+   scene.draw(canvas,p);
    await wait(source.add(frame/ROUTE_VIDEO_FPS,1/ROUTE_VIDEO_FPS,{keyFrame:frame%ROUTE_VIDEO_FPS===0}));
    onProgress(Math.min(.99,(frame+1)/count));
    // Yield to gestures/cancel/progress even when the encoder has spare capacity.

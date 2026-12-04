@@ -26,8 +26,16 @@ export default function RouteVideoModal({input,onClose}:{input:RouteVideoSceneIn
  const mime=localVideoMime();const format=file?file.extension.toUpperCase():mime?videoFileExtension(mime).toUpperCase():null;
  const clearFile=()=>{if(fileUrl.current)URL.revokeObjectURL(fileUrl.current);fileUrl.current=null;setFile(null);};
  const drawFrame=(p:number,prepared=scene.current)=>{
-  if(!canvas.current||!prepared)return;prepared.draw(canvas.current,p,viewRef.current,framingRef.current,followRef.current);
-  const editor=editorCanvas.current;if(editor){const context=editor.getContext('2d');context?.clearRect(0,0,656,650);context?.drawImage(canvas.current,32,300,656,650,0,0,656,650);}
+  if(!canvas.current||!prepared)return;
+  const paint=()=>{
+   if(!canvas.current)return;
+   prepared.draw(canvas.current,p,viewRef.current,framingRef.current,followRef.current);
+   const editor=editorCanvas.current;if(editor){const context=editor.getContext('2d');context?.clearRect(0,0,656,650);context?.drawImage(canvas.current,32,300,656,650,0,0,656,650);}
+  };
+  paint();
+  if(prepared.prepareFrame&&!playing){
+   void prepared.prepareFrame(p,viewRef.current,framingRef.current,followRef.current).then(paint).catch(()=>{});
+  }
  };
  const stopPreview=()=>{cancelAnimationFrame(previewFrame.current);setPlaying(false);};
  useEffect(()=>{
@@ -45,7 +53,7 @@ export default function RouteVideoModal({input,onClose}:{input:RouteVideoSceneIn
  const openEditor=()=>{stopPreview();clearFile();setMessage('');setEditingMap(true);};
  const preview=()=>{
   if(!canvas.current||!scene.current)return;setEditingMap(false);stopPreview();setError('');setMessage('');clearFile();setPlaying(true);const started=performance.now();
-  const frame=()=>{if(!canvas.current||!scene.current)return;const elapsed=(performance.now()-started)/1000;drawFrame(routeAnimationProgress(elapsed,duration));if(elapsed<duration)previewFrame.current=requestAnimationFrame(frame);else{drawFrame(1);setPlaying(false);}};
+  const frame=()=>{if(!canvas.current||!scene.current)return;const elapsed=(performance.now()-started)/1000;const p=routeAnimationProgress(elapsed,duration);scene.current.draw(canvas.current,p,viewRef.current,framingRef.current,followRef.current);if(elapsed<duration)previewFrame.current=requestAnimationFrame(frame);else{drawFrame(1);setPlaying(false);}};
   previewFrame.current=requestAnimationFrame(frame);
  };
  const generate=async()=>{
@@ -54,7 +62,11 @@ export default function RouteVideoModal({input,onClose}:{input:RouteVideoSceneIn
   const controller=new AbortController();generation.current=controller;let lastUpdate=0;
   try{
    const prepared=scene.current,selectedView=view,selectedFraming={...framing},selectedFollow={...followSettings};
-   const recordingScene:RouteVideoScene={...prepared,draw:(target,p)=>prepared.draw(target,p,selectedView,selectedFraming,selectedFollow)};
+   const recordingScene:RouteVideoScene={
+    ...prepared,
+    prepareFrame:prepared.prepareFrame?(p,_v,_f,_s,sig)=>prepared.prepareFrame!(p,selectedView,selectedFraming,selectedFollow,sig):undefined,
+    draw:(target,p)=>prepared.draw(target,p,selectedView,selectedFraming,selectedFollow),
+   };
    const recorded=await recordRouteVideo(canvas.current,recordingScene,duration,controller.signal,value=>{if(alive.current&&(value===1||performance.now()-lastUpdate>100)){lastUpdate=performance.now();setProgress(value);}},value=>{if(alive.current)setStage(value);});
    if(!alive.current||controller.signal.aborted)return;
    setStage('finalizing');
@@ -89,8 +101,8 @@ export default function RouteVideoModal({input,onClose}:{input:RouteVideoSceneIn
    <button ref={closeButton} type="button" aria-label="Fechar vídeo do percurso" className="p-3 rounded-xl bg-white/10" onClick={close}><X size={20}/></button>
   </header>
   <div className="shrink-0 grid grid-cols-2 gap-3 px-4 py-2 border-b border-white/10">
-   <label className="text-xs font-bold">Ângulo<select aria-label="Ângulo do vídeo" className="mt-1 w-full rounded-xl border border-white/20 bg-slate-900 px-2 py-2" value={view} disabled={recording} onChange={event=>{openEditor();setView(event.target.value as RouteVideoView);}}><option value="follow">Acompanhar trajeto</option><option value="overhead">Vista superior</option><option value="immersive">Perspectiva fixa</option></select></label>
-   <label className="text-xs font-bold">Fundo do mapa<select aria-label="Fundo do vídeo" className="mt-1 w-full rounded-xl border border-white/20 bg-slate-900 px-2 py-2" value={background} disabled={recording} onChange={event=>{openEditor();setBackground(event.target.value as typeof background);}}><option value="standard">Ruas</option><option value="satellite">Satélite</option><option value="transparent">Fundo limpo</option></select></label>
+   <label className="text-xs font-bold">Ângulo<select aria-label="Ângulo do vídeo" className="mt-1 w-full rounded-xl border border-white/20 bg-slate-900 px-2 py-2" value={view} disabled={recording} onChange={event=>{openEditor();setView(event.target.value as RouteVideoView);}}><option value="follow">Acompanhar 3D</option><option value="immersive">Perspectiva 3D fixa</option><option value="overhead">Vista superior</option></select></label>
+   <label className="text-xs font-bold">Fundo do mapa<select aria-label="Fundo do vídeo" className="mt-1 w-full rounded-xl border border-white/20 bg-slate-900 px-2 py-2" value={background} disabled={recording} onChange={event=>{openEditor();setBackground(event.target.value as typeof background);}}><option value="standard">Ruas & Relevo 3D</option><option value="satellite">Satélite 3D</option><option value="transparent">Fundo limpo</option></select></label>
   </div>
   {followMode&&<details className="shrink-0 border-b border-white/10 px-4 py-2 text-xs relative">
    <summary className="text-emerald-300 font-bold cursor-pointer">Câmera de acompanhamento</summary>
@@ -107,7 +119,7 @@ export default function RouteVideoModal({input,onClose}:{input:RouteVideoSceneIn
     <canvas ref={editorCanvas} width={656} height={650} aria-label="Mapa ampliado para ajuste do vídeo" className="w-full h-full rounded-lg"/>
     {ready&&<RouteVideoMapGesture fullPanel value={framing} onChange={value=>setFraming(normalizeVideoFraming(value))} onStart={stopPreview}/>}
    </div>}
-   {loading&&<div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950/90"><RefreshCw className="animate-spin text-emerald-400"/><p className="text-sm">Preparando percurso e mapa…</p></div>}
+   {loading&&<div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950/90"><RefreshCw className="animate-spin text-emerald-400"/><p className="text-sm">Preparando percurso e relevo 3D…</p></div>}
   </main>
   <footer className="shrink-0 border-t border-white/10 px-4 pt-3 space-y-2 bg-slate-950" style={{paddingBottom:'max(12px, env(safe-area-inset-bottom))'}}>
    {error&&<p role="alert" className="rounded-xl bg-red-500/10 px-3 py-2 text-sm text-red-200">{error}</p>}
@@ -121,7 +133,7 @@ export default function RouteVideoModal({input,onClose}:{input:RouteVideoSceneIn
    </div>
    {!loading&&!scene.current&&<button type="button" className={`${button} w-full bg-emerald-600`} onClick={()=>setPrepareVersion(value=>value+1)}>Tentar preparar novamente</button>}
    {recording?<div className="space-y-2"><p role="status" className="text-sm text-emerald-300">{stage==='starting'?'Iniciando vídeo…':stage==='retrying'?'Tentando outro formato…':stage==='finalizing'?'Finalizando vídeo…':`Gerando vídeo… ${Math.round(progress*100)}%`}. Mantenha o app aberto.</p><progress aria-label="Progresso da geração" className="w-full accent-emerald-500" max={1} value={progress}/><button type="button" className={`${button} w-full bg-white/10`} onClick={()=>generation.current?.abort()}>Cancelar geração</button></div>:file?<div className="grid grid-cols-2 gap-2"><button type="button" className={`${button} bg-emerald-600`} onClick={download}><Download size={17}/>Baixar {file.extension.toUpperCase()}</button><button type="button" className={`${button} bg-white/10`} onClick={()=>void share()}><Share2 size={17}/>Compartilhar</button></div>:<div className="grid grid-cols-2 gap-2"><button type="button" className={`${button} bg-white/10`} disabled={!ready} onClick={()=>playing?stopPreview():preview()}><Play size={17}/>{playing?'Parar prévia':'Ver prévia'}</button><button type="button" className={`${button} bg-emerald-600`} disabled={!ready||!mime} onClick={()=>void generate()}><Video size={17}/>Gerar vídeo</button></div>}
-   <p className="text-[11px] text-slate-400 landscape:hidden">{mapEditing?(view==='follow'?'A câmera acompanha o GPS sobre imagens planas do mapa.':view==='immersive'?'Perspectiva do mapa sem relevo 3D. Seus ajustes serão mantidos.':'Ajuste com os dedos e confira a prévia antes de gerar.'):'Checks por km · pace quando registrado · gerado no aparelho'}</p>
+   <p className="text-[11px] text-slate-400 landscape:hidden">{mapEditing?(view==='follow'?'Câmera 3D acompanha o GPS sobre relevo real do terreno.':view==='immersive'?'Perspectiva 3D inclinada sobre o relevo real. Seus ajustes serão mantidos.':'Ajuste com os dedos e confira a prévia antes de gerar.'):'Checks por km · pace quando registrado · gerado no aparelho'}</p>
   </footer>
  </div>,document.body);
 }

@@ -59,7 +59,9 @@ async function startServer() {
       redirect: false,
       setHeaders: (res, filePath) => {
         res.setHeader('Access-Control-Allow-Origin', '*');
-        if (filePath.endsWith('.png')) {
+        if (filePath.endsWith('.mjs') || filePath.endsWith('.js')) {
+          res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        } else if (filePath.endsWith('.png')) {
           res.setHeader('Content-Type', 'image/png');
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
         }
@@ -77,7 +79,9 @@ async function startServer() {
         redirect: false,
         setHeaders: (res, filePath) => {
           res.setHeader('Access-Control-Allow-Origin', '*');
-          if (filePath.endsWith('.png')) {
+          if (filePath.endsWith('.mjs') || filePath.endsWith('.js')) {
+            res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+          } else if (filePath.endsWith('.png')) {
             res.setHeader('Content-Type', 'image/png');
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           }

@@ -38,6 +38,8 @@ import {projectShareMapPoint} from '../utils/socialCardUtils';
 import { applyMapGesture, MapGesture } from '../utils/mapGestures';
 import { RouteData } from '../utils/gpsUtils';
 import { exportElementAsImage } from '../utils/exporter';
+import { MapLibreShareMap } from './MapLibreShareMap';
+import { isWebGLSupported } from '../utils/maplibreStyles';
 import { 
   processLogoTransparency, 
   convertGpsPointsToSvgPath, 
@@ -144,6 +146,9 @@ interface SocialWorkoutMapRendererProps {
   strokeMainColor: string;
   mapView: MapViewAdjustment;
   onGesture: (gesture: MapGesture) => void;
+  pitch?: number;
+  resetSignal?: number;
+  onPitchChange?: (pitch: number) => void;
   fullBleed?: boolean;
   compactHeight?: boolean;
   kmMetrics?: ReturnType<typeof shareMapMetrics>;
@@ -153,9 +158,8 @@ interface SocialWorkoutMapRendererProps {
 }
 
 /**
- * Renderizador de Mapa Oficial com Esri ArcGIS em Alta Definição (Satélite Real e Ruas Reais)
- * Garante sobreposição milimétrica (1:1) do traçado da corrida do atleta diretamente sobre as ruas,
- * sem marcas d'água de API e com CORS liberado para exportação sem corte ou tela branca.
+ * Renderizador de Mapa 3D com MapLibre GL JS (Relevo 3D Terrarium + OpenFreeMap / Satélite Esri)
+ * com fallback automático para tiles Esri ArcGIS caso o dispositivo não possua WebGL.
  */
 const SocialWorkoutMapRenderer: React.FC<SocialWorkoutMapRendererProps> = ({
   points,
@@ -166,10 +170,37 @@ const SocialWorkoutMapRenderer: React.FC<SocialWorkoutMapRendererProps> = ({
   strokeMainColor,
   mapView,
   onGesture,
+  pitch = 45,
+  resetSignal = 0,
+  onPitchChange,
   fullBleed = false, compactHeight = false, kmMetrics, showKm = true, showKmPace = false, colorKmPace = false
 }) => {
+  const [useLegacyFallback, setUseLegacyFallback] = useState(() => !isWebGLSupported());
   const containerRef = useRef<HTMLDivElement>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
+
+  if (!useLegacyFallback && (mapMode === 'standard' || mapMode === 'satellite')) {
+    return (
+      <MapLibreShareMap
+        points={points}
+        mapMode={mapMode}
+        aspectRatio={aspectRatio}
+        routeColor={routeColor}
+        isDarkText={isDarkText}
+        strokeMainColor={strokeMainColor}
+        pitch={pitch}
+        resetSignal={resetSignal}
+        fullBleed={fullBleed}
+        compactHeight={compactHeight}
+        kmMetrics={kmMetrics}
+        showKm={showKm}
+        showKmPace={showKmPace}
+        colorKmPace={colorKmPace}
+        onPitchChange={onPitchChange}
+        onFallback={() => setUseLegacyFallback(true)}
+      />
+    );
+  }
   const [dims, setDims] = useState<{ width: number; height: number }>({
     width: 250,
     height: compactHeight
@@ -785,6 +816,8 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
   );
 
   const [mapView, setMapView] = useState<MapViewAdjustment>({ zoomOffset: 0, panX: 0, panY: 0, bearing: 0 });
+  const [mapPitch, setMapPitch] = useState<number>(45);
+  const [mapResetSignal, setMapResetSignal] = useState<number>(0);
   const gestureMap = (gesture: MapGesture) => setMapView(previous => applyMapGesture(previous, gesture));
 
   // Generate SVG Route
@@ -1149,7 +1182,7 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
 
               {cardLayout === 'map' && !isStrength ? (
                 <>
-                  <SocialWorkoutMapRenderer fullBleed points={points} mapMode={mapDisplayMode === 'transparent' ? 'standard' : mapDisplayMode} aspectRatio={aspectRatio} routeColor={stravaRouteColor} isDarkText={false} strokeMainColor={strokeMainColor} mapView={mapView} onGesture={gestureMap} kmMetrics={kmMetrics} showKm={showKm} showKmPace={showKmPace} colorKmPace={colorKmPace} />
+                  <SocialWorkoutMapRenderer fullBleed points={points} mapMode={mapDisplayMode === 'transparent' ? 'standard' : mapDisplayMode} aspectRatio={aspectRatio} routeColor={stravaRouteColor} isDarkText={false} strokeMainColor={strokeMainColor} mapView={mapView} onGesture={gestureMap} pitch={mapPitch} resetSignal={mapResetSignal} onPitchChange={setMapPitch} kmMetrics={kmMetrics} showKm={showKm} showKmPace={showKmPace} colorKmPace={colorKmPace} />
                   <div className="absolute inset-0 pointer-events-none" style={{background: showIntervalMetrics ? 'linear-gradient(to bottom, rgba(0,0,0,.15), transparent 24%, rgba(0,0,0,.45) 45%, rgba(0,0,0,.92) 100%)' : 'linear-gradient(to bottom, rgba(0,0,0,.15), transparent 28%, rgba(0,0,0,.12) 43%, rgba(0,0,0,.85) 100%)'}} />
                   <div className={`absolute inset-x-0 bottom-0 pointer-events-none text-white ${showIntervalMetrics ? 'p-3 sm:p-4' : 'p-5'}`} style={{color: '#fff', textShadow: '0 1px 4px rgba(0,0,0,.7)'}}>
                     {showIntervalMetrics && intervalReport ? (
@@ -1174,7 +1207,7 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
                         />
                         <div className="mt-1.5 flex items-center justify-between gap-2">
                           <p className="text-[8px] font-bold uppercase tracking-wide truncate">{data.athleteName || 'ProRun LB'}</p>
-                          <p className="text-[6.5px] opacity-70 shrink-0">Mapa: Esri · OSM</p>
+                          <p className="text-[6.5px] opacity-70 shrink-0">Mapa 3D: OpenFreeMap · Esri · AWS</p>
                         </div>
                       </>
                     ) : (
@@ -1189,7 +1222,7 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
                           {showElevation && data.elevationGainMeters != null && <div><p className="text-[10px] opacity-90">Elevação</p><p className="text-lg font-black italic">{Math.round(data.elevationGainMeters)} m</p></div>}
                         </div>
                         {data.athleteName && <p className="mt-3 text-[9px] font-bold uppercase tracking-wide">{data.athleteName}</p>}
-                        <p className="mt-2 text-[7px] opacity-70">Mapa: Esri · OpenStreetMap contributors</p>
+                        <p className="mt-2 text-[7px] opacity-70">Mapa 3D: OpenFreeMap · Esri · AWS Terrain</p>
                       </>
                     )}
                   </div>
@@ -1360,7 +1393,11 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
                             points={points}
                             mapMode={mapDisplayMode}
                             mapView={mapView}
-                            onGesture={gestureMap} kmMetrics={kmMetrics} showKm={showKm} showKmPace={showKmPace} colorKmPace={colorKmPace}
+                            onGesture={gestureMap}
+                            pitch={mapPitch}
+                            resetSignal={mapResetSignal}
+                            onPitchChange={setMapPitch}
+                            kmMetrics={kmMetrics} showKm={showKm} showKmPace={showKmPace} colorKmPace={colorKmPace}
                             aspectRatio={aspectRatio}
                             compactHeight={showIntervalMetrics}
                             routeColor={stravaRouteColor}
@@ -2229,10 +2266,46 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-center gap-2 border-t border-white/10 pt-3">
-                <button type="button" onClick={() => setMapView({ zoomOffset: 0, panX: 0, panY: 0, bearing: 0 })} className="px-3 py-2.5 rounded-xl bg-white/10 text-white text-[9px] font-black uppercase italic tracking-wider inline-flex items-center gap-1.5"><LocateFixed className="w-3.5 h-3.5" /> Enquadrar percurso</button>
+              <div className="space-y-2 border-t border-white/10 pt-3">
+                {mapDisplayMode !== 'transparent' && (
+                  <div className="flex flex-wrap items-center justify-center gap-1.5">
+                    <span className="text-[9.5px] font-black uppercase tracking-wider text-slate-300 mr-1">
+                      Inclinação 3D:
+                    </span>
+                    {[
+                      { label: '2D Plano', value: 0 },
+                      { label: '3D Strava (45°)', value: 45 },
+                      { label: '3D Alto (60°)', value: 60 },
+                    ].map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setMapPitch(opt.value)}
+                        className={`px-2.5 py-1.5 rounded-lg text-[9.5px] font-black uppercase transition-all cursor-pointer ${
+                          Math.abs(mapPitch - opt.value) <= 6
+                            ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                            : 'bg-white/5 text-slate-300 hover:text-white border border-white/10'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMapView({ zoomOffset: 0, panX: 0, panY: 0, bearing: 0 });
+                      setMapResetSignal((n) => n + 1);
+                    }}
+                    className="px-3 py-2.5 rounded-xl bg-white/10 text-white text-[9px] font-black uppercase italic tracking-wider inline-flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <LocateFixed className="w-3.5 h-3.5" /> Enquadrar percurso
+                  </button>
+                </div>
               </div>
-              <p className="text-[10px] text-slate-400 text-center">{mapDisplayMode === 'transparent' ? 'Escolha Ruas ou Satélite para aproximar os detalhes do local.' : 'Use dois dedos para aproximar e girar. Arraste com um dedo para mover. O enquadramento será usado na imagem da postagem.'}</p>
+              <p className="text-[10px] text-slate-400 text-center">{mapDisplayMode === 'transparent' ? 'Escolha Ruas ou Satélite para aproximar os detalhes do local em 3D.' : 'Arraste para mover, pince para ampliar e use dois dedos para girar ou inclinar em 3D. O enquadramento será usado na imagem.'}</p>
             </section>}
 
             {/* Preview Status Pill & Quick Action Bar (Logo abaixo da Foto em Primeiro Plano) */}

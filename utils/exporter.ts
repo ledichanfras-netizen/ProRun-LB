@@ -5,6 +5,7 @@ export interface ExportImageOptions {
   format?: 'png' | 'jpeg';
   transparent?: boolean;
   scale?: number;
+  backgroundColor?: string;
 }
 
 /**
@@ -15,7 +16,7 @@ export const exportElementAsImage = async (
   filename: string,
   options: ExportImageOptions = {}
 ): Promise<{ success: boolean; dataUrl?: string; blob?: Blob }> => {
-  const { format = 'png', transparent = false, scale = 2 } = options;
+  const { format = 'png', transparent = false, scale = 2, backgroundColor } = options;
   let element = document.getElementById(elementId);
   
   if (!element) {
@@ -41,6 +42,7 @@ export const exportElementAsImage = async (
   const cleanFilename = filename.replace(/\.[^/.]+$/, '').replace(/[^\w\s-]/gi, '_');
   const mimeType = format === 'png' ? 'image/png' : 'image/jpeg';
   const ext = format === 'png' ? 'png' : 'jpg';
+  const resolvedOpaqueBg = backgroundColor || '#090d16';
 
   const triggerDownload = (dataUrl: string) => {
     const link = document.createElement('a');
@@ -105,6 +107,13 @@ export const exportElementAsImage = async (
     }
   }
 
+  const originalBorderRadius = element.style.borderRadius;
+  const originalBoxShadow = element.style.boxShadow;
+  if (!transparent) {
+    element.style.borderRadius = '0px';
+    element.style.boxShadow = 'none';
+  }
+
   try {
     const liveWebglCanvases = Array.from(
       element.querySelectorAll('canvas[data-maplibre-canvas="true"]')
@@ -123,9 +132,14 @@ export const exportElementAsImage = async (
         scale,
         useCORS: true,
         allowTaint: false, // DO NOT allow taint, prevents security error during canvas export
-        backgroundColor: transparent ? null : '#ffffff',
+        backgroundColor: transparent ? null : resolvedOpaqueBg,
         logging: false,
         onclone: (clonedDoc) => {
+          const clonedRoot = clonedDoc.getElementById(elementId);
+          if (clonedRoot && !transparent) {
+            clonedRoot.style.borderRadius = '0px';
+            clonedRoot.style.boxShadow = 'none';
+          }
           if (!webglSnapshots.length) return;
           const clonedCanvases = Array.from(
             clonedDoc.querySelectorAll('canvas[data-maplibre-canvas="true"]')
@@ -157,8 +171,8 @@ export const exportElementAsImage = async (
 
     // 2. Fallback html-to-image
     const dataUrl = format === 'png'
-      ? await toPng(element, { pixelRatio: scale, backgroundColor: transparent ? 'transparent' : '#ffffff', skipFonts: true })
-      : await toJpeg(element, { quality: 0.98, pixelRatio: scale, backgroundColor: '#ffffff', skipFonts: true });
+      ? await toPng(element, { pixelRatio: scale, backgroundColor: transparent ? 'transparent' : resolvedOpaqueBg, skipFonts: true })
+      : await toJpeg(element, { quality: 0.98, pixelRatio: scale, backgroundColor: resolvedOpaqueBg, skipFonts: true });
 
     if (dataUrl && dataUrl.length > 500) {
       triggerDownload(dataUrl);
@@ -171,6 +185,10 @@ export const exportElementAsImage = async (
     console.error("Erro ao exportar imagem:", err);
     return { success: false };
   } finally {
+    if (!transparent) {
+      element.style.borderRadius = originalBorderRadius;
+      element.style.boxShadow = originalBoxShadow;
+    }
     // Restaura os estilos originais perfeitamente
     hiddenAncestors.forEach(({ element: el, originalDisplay, originalVisibility, originalPosition, originalLeft, originalTop }) => {
       el.style.display = originalDisplay;

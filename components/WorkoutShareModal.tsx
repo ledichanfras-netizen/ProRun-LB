@@ -741,7 +741,7 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
   const [customTitle, setCustomTitle] = useState<string>(data.title || data.workoutType || 'Treino Concluído');
 
   // Processed Logo with transparent background (no black box)
-  const [processedLogoUrl, setProcessedLogoUrl] = useState<string>('/logo.png');
+  const [processedLogoUrl, setProcessedLogoUrl] = useState<string>('/logo.png?v=11');
   const [isProcessingLogo, setIsProcessingLogo] = useState<boolean>(false);
 
   // Export State
@@ -932,6 +932,7 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
       await new Promise(r => setTimeout(r, 120));
 
       const isTransparent = cardLayout !== 'map' && backgroundType === 'transparent';
+      const exportBgColor = backgroundType === 'light' ? '#f8fafc' : backgroundType === 'emerald' ? '#022c22' : '#090d16';
       const cleanTitle = (data.title || 'Treino').replace(/\s+/g, '_');
       const filename = isStrength
         ? `ProRun_${cleanTitle}_${strengthDurationMin}min`
@@ -940,7 +941,8 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
       const result = await exportElementAsImage(cardElementId, filename, {
         format: 'png',
         transparent: isTransparent,
-        scale: 3 // Ultra High Definition 3x for crisp social media rendering
+        scale: 3, // Ultra High Definition 3x for crisp social media rendering
+        backgroundColor: isTransparent ? undefined : exportBgColor,
       });
 
       if (!result.success) {
@@ -983,6 +985,7 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
       await new Promise(r => setTimeout(r, 120));
 
       const isTransparent = cardLayout !== 'map' && backgroundType === 'transparent';
+      const exportBgColor = backgroundType === 'light' ? '#f8fafc' : backgroundType === 'emerald' ? '#022c22' : '#090d16';
       const cleanTitle = (data.title || 'Treino').replace(/\s+/g, '_');
       const filename = isStrength
         ? `ProRun_${cleanTitle}_${strengthDurationMin}min`
@@ -991,7 +994,8 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
       const result = await exportElementAsImage(cardElementId, filename, {
         format: 'png',
         transparent: isTransparent,
-        scale: 2
+        scale: 2,
+        backgroundColor: isTransparent ? undefined : exportBgColor,
       });
 
       if (!result.success || !result.blob) {
@@ -1110,10 +1114,10 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
           {/* FOTO EM PRIMEIRO PLANO: Card Live Preview Stage */}
           <div data-map-workspace className="w-full flex flex-col items-center justify-center shrink-0">
             <div 
-              className="share-card-stage p-2 sm:p-3 bg-slate-950/90 rounded-[2.2rem] border border-white/10 shadow-2xl relative flex flex-col items-center max-w-full overflow-visible transition-all"
+              className={`share-card-stage p-2 sm:p-3 bg-slate-950/90 ${cardLayout !== 'map' && backgroundType === 'transparent' ? 'rounded-[2.2rem]' : 'rounded-2xl'} border border-white/10 shadow-2xl relative flex flex-col items-center max-w-full overflow-visible transition-all`}
             >
               {/* Universal transparency checkerboard pattern behind card when transparent is selected */}
-              {backgroundType === 'transparent' && (
+              {cardLayout !== 'map' && backgroundType === 'transparent' && (
                 <div 
                   className="absolute inset-4 rounded-[2rem] opacity-35 pointer-events-none"
                   style={{
@@ -1128,7 +1132,7 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
               <div 
                 id={cardElementId}
                 data-export-card="true"
-                className={`relative overflow-hidden flex flex-col justify-between ${aspectRatio === 'square' ? 'p-3.5 sm:p-5' : 'p-5 sm:p-7'} transition-all duration-300 rounded-[2rem] select-none ${isMapFullscreen ? '' : getAspectRatioClasses()}`}
+                className={`relative overflow-hidden flex flex-col justify-between ${cardLayout === 'map' && !isStrength ? 'p-0' : aspectRatio === 'square' ? 'p-3.5 sm:p-5' : 'p-5 sm:p-7'} transition-all duration-300 ${cardLayout !== 'map' && backgroundType === 'transparent' ? 'rounded-[2rem]' : 'rounded-none'} select-none ${isMapFullscreen ? '' : getAspectRatioClasses()}`}
                 style={{
                   ...(isMapFullscreen ? { width: `min(calc(100vw - 16px), calc((100dvh - 280px) * ${aspectRatio === 'story' ? 9/16 : aspectRatio === 'portrait' ? 4/5 : 1}))`, aspectRatio: aspectRatio === 'story' ? '9 / 16' : aspectRatio === 'portrait' ? '4 / 5' : '1', borderRadius: 0, padding: 0 } : {}),
                   backgroundColor: backgroundType === 'transparent' 
@@ -1206,7 +1210,15 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
                       <>
                         <div className="flex items-center justify-between gap-2 mb-1.5">
                           <div className="flex items-center gap-2 min-w-0">
-                            {showLogo && <img src={processedLogoUrl} alt="ProRun LB" className="w-10 h-6 object-contain object-left shrink-0" />}
+                            {showLogo && (
+                              logoStyle === 'original' ? (
+                                <div className="w-7 h-7 overflow-hidden rounded-lg bg-black border border-white/25 shadow-lg flex items-center justify-center p-0.5 shrink-0">
+                                  <img src="/logo.png?v=11" alt="ProRun LB" crossOrigin="anonymous" className="w-full h-full rounded-[6px] block" />
+                                </div>
+                              ) : (
+                                <img src={processedLogoUrl} alt="ProRun LB" crossOrigin="anonymous" className="w-7 h-7 shrink-0 filter drop-shadow-[0_2px_6px_rgba(0,0,0,0.65)] block" />
+                              )
+                            )}
                             <h3 className="font-black italic text-xs sm:text-sm leading-tight truncate">{customTitle}</h3>
                           </div>
                           <span className="text-[9px] font-black uppercase tracking-wide shrink-0 text-emerald-300">
@@ -1232,7 +1244,27 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
                       </>
                     ) : (
                       <>
-                        {showLogo && <img src={processedLogoUrl} alt="ProRun LB" className="w-24 h-12 object-contain object-left mb-2" />}
+                        {showLogo && (
+                          <div className="mb-2.5 flex items-center justify-start">
+                            {logoStyle === 'original' ? (
+                              <div className="w-11 h-11 sm:w-12 sm:h-12 overflow-hidden rounded-xl bg-black border border-white/25 shadow-xl flex items-center justify-center p-0.5 shrink-0">
+                                <img
+                                  src="/logo.png?v=11"
+                                  alt="ProRun LB"
+                                  crossOrigin="anonymous"
+                                  className="w-full h-full rounded-[9px] block"
+                                />
+                              </div>
+                            ) : (
+                              <img
+                                src={processedLogoUrl}
+                                alt="ProRun LB"
+                                crossOrigin="anonymous"
+                                className="w-11 h-11 sm:w-12 sm:h-12 shrink-0 filter drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)] block"
+                              />
+                            )}
+                          </div>
+                        )}
                         <h3 className={`font-black italic text-lg leading-tight break-words ${showWeather && weatherLabel ? 'mb-1' : 'mb-3'}`}>{customTitle}</h3>
                         {showWeather && weatherLabel && (
                           <p className="text-[10px] font-bold tracking-wide text-amber-200 mb-2.5">
@@ -1274,7 +1306,7 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
                               src="/logo.png?v=11" 
                               alt="ProRun Logo Oficial"
                               crossOrigin="anonymous"
-                              className="w-full h-full object-cover rounded-xl"
+                              className="w-full h-full rounded-xl block"
                             />
                           </div>
                         ) : (
@@ -1834,7 +1866,7 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
                           src="/logo.png?v=11" 
                           alt="ProRun Logo Oficial"
                           crossOrigin="anonymous"
-                          className="w-full h-full object-cover rounded-lg"
+                          className="w-full h-full rounded-lg block"
                         />
                       </div>
                     ) : (

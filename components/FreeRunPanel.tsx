@@ -18,6 +18,8 @@ import { clearActiveWorkoutBackup, clearUnsavedRouteBackup, getActiveWorkoutBack
 import { ShoeSelectorField } from './ShoeSelectorField';
 import { formatShoeLabel, suggestShoeForWorkout } from '../utils/shoeUtils';
 import { formatWorkoutSaveErrorMessage } from '../utils/planWorkoutSave';
+import { WorkoutWeatherField } from './WorkoutWeatherField';
+import { extractFirstCoordinate, hasWorkoutWeather, normalizeWorkoutWeather, type WorkoutWeather } from '../utils/workoutWeather';
 
 export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; compact?: boolean }) => {
   const { athletePlans, saveFreeRun, saveCoachWorkoutFeedback, userRole, theme } = useApp();
@@ -40,6 +42,7 @@ export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; c
   const [success, setSuccess] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedShoeId, setSelectedShoeId] = useState('');
+  const [weather, setWeather] = useState<WorkoutWeather | undefined>(undefined);
   const [resume, setResume] = useState(false);
   const runId = useRef('');
   const saveLock = useRef(false);
@@ -69,12 +72,14 @@ export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; c
     setEditingRun(null); setSelectedId(null); setTitle('Corrida livre'); setDate(getTodayDateString()); setStartTime(getAppNow().toTimeString().slice(0,5)); setHeartRate('');
     setDistanceEdited(false);setDistance(''); setDuration(''); setRpe(''); setObservations(''); setRoute(null);
     setSelectedShoeId(suggestShoeForWorkout(athlete.shoes, 'Corrida livre').shoe?.id || '');
+    setWeather(undefined);
     setError(''); setSuccess(false); setResume(false); setMode(next);
   };
 
   const capture = (captured: any) => {
     setRoute(captured);
     if (captured.shoeId !== undefined) setSelectedShoeId(captured.shoeId || '');
+    setWeather(normalizeWorkoutWeather(captured.weather));
     setDistanceEdited(false);
     setDistance(String(captured.totalDistanceKm || 0));
     const seconds = Math.round(captured.totalDurationSeconds || captured.durationSeconds || 0);
@@ -91,13 +96,13 @@ export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; c
         id: runId.current || (runId.current = crypto.randomUUID()), day: '', type: 'Rodagem', completed: true,
         createdAt: createdAt.current || getAppNow().toISOString(),
         ...(route ? {gpsRoute: route} : {})
-      }, {title,date,startTime,distance,duration,rpe,heartRate,observations,shoeId:chosenShoe?chosenShoe.id:'',shoeName:chosenShoe?formatShoeLabel(chosenShoe):''});
+      }, {title,date,startTime,distance,duration,rpe,heartRate,observations,shoeId:chosenShoe?chosenShoe.id:'',shoeName:chosenShoe?formatShoeLabel(chosenShoe):'',weather:weather??null});
     } catch (cause) {setError(cause instanceof Error ? cause.message : 'Confira os dados do treino.'); return;}
     saveLock.current = true; setSaving(true); setError('');
     try {
       await saveFreeRun(athlete.id, run);
       if (!editingRun && (recoverable || route)) {clearActiveWorkoutBackup(); clearUnsavedRouteBackup();}
-      setMode(null); setSuccess(true); setRoute(null); setEditingRun(null); setSelectedShoeId(''); setSelectedId(run.id);
+      setMode(null); setSuccess(true); setRoute(null); setEditingRun(null); setSelectedShoeId(''); setWeather(undefined); setSelectedId(run.id);
       if (post) setShareData(freeRunShareData(run,athlete));
     } catch (err) {
       console.warn('[FreeRunPanel] Erro ao salvar corrida livre:', err);
@@ -125,11 +130,11 @@ export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; c
     setShareData({ title: title || 'Corrida livre', athleteName: athlete.name, date,
       distanceKm: captured.totalDistanceKm, durationSeconds: seconds, avgPace: captured.avgPace,
       rpe: effort, route: captured, elevationGainMeters: captured.elevationGainMeters,
-      calories: captured.calories, avgHeartRate: captured.avgHeartRate, initialBackgroundType: 'transparent' });
+      calories: captured.calories, avgHeartRate: captured.avgHeartRate, weather: normalizeWorkoutWeather(captured.weather), initialBackgroundType: 'transparent' });
   };
 
   const recover = () => {
-    runId.current = crypto.randomUUID(); createdAt.current = getAppNow().toISOString(); setEditingRun(null); setDate(getTodayDateString()); setTitle('Corrida livre'); setStartTime(''); setSelectedShoeId(suggestShoeForWorkout(athlete.shoes, 'Corrida livre').shoe?.id || ''); setError(''); setSuccess(false);
+    runId.current = crypto.randomUUID(); createdAt.current = getAppNow().toISOString(); setEditingRun(null); setDate(getTodayDateString()); setTitle('Corrida livre'); setStartTime(''); setSelectedShoeId(suggestShoeForWorkout(athlete.shoes, 'Corrida livre').shoe?.id || ''); setWeather(undefined); setError(''); setSuccess(false);
     if (unsavedBackup?.workoutContext?.weekIndex === -1) { setResume(true); setMode('gps'); }
     else if (activeBackup?.weekIndex === -1) { setResume(true); setMode('gps'); }
   };
@@ -138,6 +143,7 @@ export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; c
     setEditingRun(run); runId.current=run.id; setTitle(run.customDescription || 'Corrida livre'); setDate(run.date || getTodayDateString()); setStartTime(run.startTime || '');
     setDistanceEdited(false);setDistance(String(activityDistance(run))); setDuration(run.actualDuration || ''); setRpe(run.rpe !== undefined ? String(run.rpe) : ''); setHeartRate(run.avgHeartRate !== undefined ? String(run.avgHeartRate) : ''); setObservations(run.feedback || '');
     setSelectedShoeId(run.shoeId || '');
+    setWeather(normalizeWorkoutWeather(run.gpsRoute?.weather || run.route?.weather));
     setRoute(run.gpsRoute || run.route || null);setError('');setSuccess(false);setSelectedId(null);setMode('manual');
   };
   const history = runs.length > 0 && <details className="w-full space-y-2" data-free-run-history>
@@ -210,6 +216,17 @@ export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; c
                 disabled={saving}
               />
             )}
+            <WorkoutWeatherField
+              value={weather}
+              onChange={setWeather}
+              coords={extractFirstCoordinate(route)}
+              date={date}
+              time={startTime}
+              recordedAt={route?.recordedAt}
+              collapsible={!editingRun && !hasWorkoutWeather(weather)}
+              isLight={false}
+              disabled={saving}
+            />
             <RpeSelector value={rpe} onChange={setRpe} />
             <label className="block text-slate-300">Observações<textarea aria-label="Observações" className="pro-input block w-full mt-2" value={observations} onChange={e => setObservations(e.target.value)} maxLength={3000} /></label>
             {error && <p role="alert" className="text-red-400">{error}</p>}

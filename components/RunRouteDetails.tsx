@@ -12,6 +12,7 @@ import { normalizeGpsPoints } from '../utils/socialCardUtils';
 import { IntervalMetricsTriggerCard } from './IntervalMetricsModal';
 import { WorkoutMap } from './WorkoutMap';
 import { WorkoutTelemetryCharts } from './WorkoutTelemetryCharts';
+import { WorkoutWeatherBadge } from './WorkoutWeatherBadge';
 
 /** The same map, splits and telemetry for prescribed and free running sessions. */
 export function RunRouteDetails({
@@ -67,6 +68,7 @@ export function RunRouteDetails({
           </span>
         </div>
       )}
+      <WorkoutWeatherBadge weather={route.weather} isLight={isLight} />
       {intervalReport && intervalReport.pairs.length > 0 && (
         <section className={`p-3 rounded-2xl border space-y-3 ${isLight ? 'bg-slate-50 border-slate-200' : 'bg-white/5 border-white/10'}`}>
           <h3 className={`text-[10px] font-black uppercase italic tracking-wider ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>

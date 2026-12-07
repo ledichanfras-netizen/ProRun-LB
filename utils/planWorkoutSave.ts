@@ -4,6 +4,7 @@ import { safeDeepClone } from './helpers';
 import { hasRecordedGpsRoute } from './gpsUtils';
 import { formatShoeLabel } from './shoeUtils';
 import { isInvalidRefreshTokenError } from './authStorage';
+import { hasWorkoutWeather, normalizeWorkoutWeather, type WorkoutWeather } from './workoutWeather';
 
 export interface WorkoutExecutionPatch {
   completed: boolean;
@@ -25,6 +26,7 @@ export interface WorkoutExecutionPatch {
   customDescription?: string;
   workoutDate?: string;
   shoeId?: string | null;
+  weather?: WorkoutWeather | null;
 }
 
 export function sanitizeJsonPayload<T>(value: T): T {
@@ -158,9 +160,16 @@ export function buildAuthoritativeWorkoutPlanUpdate(params: {
           ...(workout.gpsRoute.stravaActivityId ? { stravaActivityId: workout.gpsRoute.stravaActivityId } : {}),
           ...(workout.gpsRoute.stravaExportedId ? { stravaExportedId: workout.gpsRoute.stravaExportedId } : {}),
           ...(workout.gpsRoute.stravaExportedAt ? { stravaExportedAt: workout.gpsRoute.stravaExportedAt } : {}),
+          ...(workout.gpsRoute.weather ? { weather: normalizeWorkoutWeather(workout.gpsRoute.weather) } : {}),
         }
       : {};
-    workout.gpsRoute = sanitizeJsonPayload({ ...existingStrava, ...safeDeepClone(patch.gpsRoute) });
+    const clonedPatchRoute = safeDeepClone(patch.gpsRoute);
+    if (clonedPatchRoute && typeof clonedPatchRoute === 'object' && 'weather' in clonedPatchRoute) {
+      const normalized = normalizeWorkoutWeather(clonedPatchRoute.weather);
+      if (normalized) clonedPatchRoute.weather = normalized;
+      else delete clonedPatchRoute.weather;
+    }
+    workout.gpsRoute = sanitizeJsonPayload({ ...existingStrava, ...clonedPatchRoute });
   }
 
   // Shoe attribution:
@@ -191,7 +200,37 @@ export function buildAuthoritativeWorkoutPlanUpdate(params: {
       const cleanedRoute = { ...workout.gpsRoute };
       delete cleanedRoute.shoeId;
       delete cleanedRoute.shoeName;
-      if (hasRecordedGpsRoute(cleanedRoute) || cleanedRoute.stravaExportedId || cleanedRoute.stravaActivityId) {
+      if (
+        hasRecordedGpsRoute(cleanedRoute) ||
+        cleanedRoute.stravaExportedId ||
+        cleanedRoute.stravaActivityId ||
+        hasWorkoutWeather(cleanedRoute.weather)
+      ) {
+        workout.gpsRoute = sanitizeJsonPayload(cleanedRoute);
+      } else {
+        delete workout.gpsRoute;
+      }
+    }
+  }
+
+  // Weather attribution: always stored inside `workout.gpsRoute.weather`
+  // so athletes can save weather on both GPS and manual/non-GPS workouts
+  // while remaining compatible with prorun_private.guard_plan_write().
+  if (patch.weather !== undefined) {
+    const normalizedWeather = normalizeWorkoutWeather(patch.weather);
+    if (normalizedWeather) {
+      const existingRoute = workout.gpsRoute && typeof workout.gpsRoute === 'object' ? { ...workout.gpsRoute } : {};
+      existingRoute.weather = normalizedWeather;
+      workout.gpsRoute = sanitizeJsonPayload(existingRoute);
+    } else if (workout.gpsRoute && typeof workout.gpsRoute === 'object') {
+      const cleanedRoute = { ...workout.gpsRoute };
+      delete cleanedRoute.weather;
+      if (
+        hasRecordedGpsRoute(cleanedRoute) ||
+        cleanedRoute.stravaExportedId ||
+        cleanedRoute.stravaActivityId ||
+        cleanedRoute.shoeId
+      ) {
         workout.gpsRoute = sanitizeJsonPayload(cleanedRoute);
       } else {
         delete workout.gpsRoute;

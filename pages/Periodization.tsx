@@ -1,6 +1,8 @@
 import {formatDistance} from '../utils/formatDistance';
 import { formatShoeLabel, getWorkoutShoeId, getWorkoutShoeName } from '../utils/shoeUtils';
 import { hasRecordedGpsRoute } from '../utils/gpsUtils';
+import { WorkoutWeatherBadge } from '../components/WorkoutWeatherBadge';
+import { formatWorkoutWeatherCompact, hasWorkoutWeather, normalizeWorkoutWeather } from '../utils/workoutWeather';
 import PeriodizationSetup,{type PrescriptionMode} from '../components/PeriodizationSetup';
 import {CyclePlanningPanel} from '../components/CyclePlanningPanel';
 import {emptyCyclePlanning,createManualCycle,validateCyclePlanning,type CyclePlanning} from '../utils/cyclePlanning';
@@ -1888,6 +1890,15 @@ const Periodization: React.FC = () => {
                                       );
                                     })()}
                                     {(() => {
+                                      const wWeather = normalizeWorkoutWeather(workout.gpsRoute?.weather || workout.route?.weather);
+                                      if (!hasWorkoutWeather(wWeather)) return null;
+                                      return (
+                                        <span className="text-[9px] font-black px-2 py-0.5 bg-amber-500/15 text-amber-300 rounded-md uppercase italic border border-amber-500/25 flex items-center gap-1" title="Clima registrado no treino">
+                                          {formatWorkoutWeatherCompact(wWeather)}
+                                        </span>
+                                      );
+                                    })()}
+                                    {(() => {
                                       const resolvedShoeId = getWorkoutShoeId(workout);
                                       const resolvedShoeName = getWorkoutShoeName(workout);
                                       if (!resolvedShoeId && !resolvedShoeName) return null;
@@ -2221,6 +2232,8 @@ const Periodization: React.FC = () => {
                         />
                       )}
 
+                      <WorkoutWeatherBadge weather={viewingWorkoutRoute.weather} isLight={false} />
+
                       <WorkoutMap
                         points={
                           viewingWorkoutRoute.points && viewingWorkoutRoute.points.length > 0
@@ -2273,6 +2286,7 @@ const Periodization: React.FC = () => {
                       workoutDescription: viewingWorkoutRoute.workoutDescription,
                       structuredWorkout: viewingWorkoutRoute.structuredWorkout,
                       completedSteps: viewingWorkoutRoute.completedSteps,
+                      weather: normalizeWorkoutWeather(viewingWorkoutRoute.weather),
                     });
                   }}
                   className="px-5 py-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-xl font-black text-xs uppercase italic tracking-wider transition-all cursor-pointer flex items-center gap-2 shadow-lg shadow-emerald-950/40"

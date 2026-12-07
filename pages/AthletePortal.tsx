@@ -74,6 +74,9 @@ import { calculateShoeStats, formatShoeLabel, getWorkoutShoeId, getWorkoutShoeNa
 import { formatWorkoutSaveErrorMessage } from '../utils/planWorkoutSave';
 import { WorkoutMap } from '../components/WorkoutMap';
 import { WorkoutTelemetryCharts } from '../components/WorkoutTelemetryCharts';
+import { WorkoutWeatherField } from '../components/WorkoutWeatherField';
+import { WorkoutWeatherBadge } from '../components/WorkoutWeatherBadge';
+import { extractFirstCoordinate, hasWorkoutWeather, normalizeWorkoutWeather, type WorkoutWeather } from '../utils/workoutWeather';
 import {
   decodePolyline,
   formatPace,
@@ -272,6 +275,7 @@ const AthletePortal: React.FC = () => {
   const [editWorkoutType, setEditWorkoutType] = useState<string>('');
   const [editCustomDescription, setEditCustomDescription] = useState<string>('');
   const [selectedShoeId, setSelectedShoeId] = useState<string>('');
+  const [workoutWeather, setWorkoutWeather] = useState<WorkoutWeather | undefined>(undefined);
   const [workoutSaveError, setWorkoutSaveError] = useState<string>('');
   const [coachReplyText, setCoachReplyText] = useState<string>('');
   const [coachReplyReaction, setCoachReplyReaction] = useState<string>('');
@@ -829,6 +833,10 @@ const AthletePortal: React.FC = () => {
       
       const normalizedRoutePoints = rawRoute ? normalizeGpsPoints(rawRoute) : [];
 
+      const effectiveWeather = normalizeWorkoutWeather(
+        customRoute?.weather ?? workoutWeather ?? currentSelected.data.gpsRoute?.weather ?? currentSelected.data.route?.weather
+      );
+
       // Garante que o percurso sempre tenha tanto a lista de pontos quanto a polyline codificada com dados reais
       const routeToSave = rawRoute ? {
         ...rawRoute,
@@ -836,7 +844,8 @@ const AthletePortal: React.FC = () => {
         polyline: rawRoute.polyline || (normalizedRoutePoints.length > 0 ? encodePolyline(normalizedRoutePoints) : ((rawRoute as any).encodedPolyline || '')),
         totalDistanceKm: dist,
         totalDurationSeconds: durSeconds,
-        avgHeartRate: heartRate || rawRoute.avgHeartRate
+        avgHeartRate: heartRate || rawRoute.avgHeartRate,
+        ...(effectiveWeather ? { weather: effectiveWeather } : {})
       } : undefined;
 
       const effectiveRpe = customRoute?.completion?.rpe ?? rpeValue ?? currentSelected.data.rpe;
@@ -874,7 +883,8 @@ const AthletePortal: React.FC = () => {
         editWorkoutType,
         editCustomDescription,
         undefined,
-        effectiveShoeId
+        effectiveShoeId,
+        effectiveWeather ?? null
       );
 
       // Gatilho de Notificação para Esforço Alto (PSE >= 8)
@@ -911,7 +921,8 @@ const AthletePortal: React.FC = () => {
         rpe: effectiveRpe,
         exercisesCount: localExercises?.length || currentSelected.data.exercises?.length || 0,
         structuredWorkout: resolveStructuredWorkoutForShare(currentSelected.data),
-        completedSteps: routeToSave?.completedSteps || currentSelected.data.gpsRoute?.completedSteps || currentSelected.data.route?.completedSteps
+        completedSteps: routeToSave?.completedSteps || currentSelected.data.gpsRoute?.completedSteps || currentSelected.data.route?.completedSteps,
+        weather: effectiveWeather
       });
 
       setSelectedWorkout(null);
@@ -923,6 +934,7 @@ const AthletePortal: React.FC = () => {
       setActualHeartRateValue('');
       setCurrentGpsRoute(null);
       setSelectedShoeId('');
+      setWorkoutWeather(undefined);
     } catch (err: any) {
       console.error("Erro ao salvar e compartilhar treino:", err?.message || err);
       if (customRoute?.completion) throw err;
@@ -963,6 +975,7 @@ const AthletePortal: React.FC = () => {
 
       const effectiveShoeId = !isRunningShoeWorkout(effectiveType) ? null : (selectedShoeId || null);
       const chosenShoe = effectiveShoeId ? (activeAthlete.shoes || []).find(s => s.id === effectiveShoeId) : undefined;
+      const effectiveWeather = normalizeWorkoutWeather(workoutWeather);
 
       await updateWorkoutStatus(
         activeAthlete.id, 
@@ -983,7 +996,8 @@ const AthletePortal: React.FC = () => {
           ...currentGpsRoute,
           totalDistanceKm: parsedDistance !== undefined ? parsedDistance : currentGpsRoute.totalDistanceKm,
           totalDurationSeconds: actualDurationValue !== '' ? parseDurationStringToSeconds(actualDurationValue) : (currentGpsRoute.totalDurationSeconds || currentGpsRoute.durationSeconds || 0),
-          avgHeartRate: parsedHeartRate || currentGpsRoute.avgHeartRate
+          avgHeartRate: parsedHeartRate || currentGpsRoute.avgHeartRate,
+          ...(effectiveWeather ? { weather: effectiveWeather } : {})
         } : (hasRecordedGpsRoute(selectedWorkout.data.gpsRoute) ? selectedWorkout.data.gpsRoute : undefined)),
         localSteps,
         durStr,
@@ -991,7 +1005,8 @@ const AthletePortal: React.FC = () => {
         editWorkoutType,
         editCustomDescription,
         undefined,
-        effectiveShoeId
+        effectiveShoeId,
+        effectiveWeather ?? null
       );
 
       // Gatilho de Notificação para Esforço Alto (PSE >= 8)
@@ -1021,7 +1036,16 @@ const AthletePortal: React.FC = () => {
           actualDuration: durStr,
           avgHeartRate: parsedHeartRate,
           shoeId: chosenShoe ? chosenShoe.id : undefined,
-          shoeName: chosenShoe ? formatShoeLabel(chosenShoe) : undefined
+          shoeName: chosenShoe ? formatShoeLabel(chosenShoe) : undefined,
+          gpsRoute: effectiveWeather
+            ? { ...(prev.data.gpsRoute || {}), weather: effectiveWeather }
+            : prev.data.gpsRoute
+              ? (() => {
+                  const next = { ...prev.data.gpsRoute };
+                  delete next.weather;
+                  return next;
+                })()
+              : undefined
         }
       } : null);
 
@@ -1047,7 +1071,8 @@ const AthletePortal: React.FC = () => {
         avgHeartRate: parsedHeartRate,
         route: isStrength ? undefined : (currentGpsRoute || selectedWorkout.data.gpsRoute),
         workoutType: editWorkoutType || selectedWorkout.data.type,
-        rpe: effectiveRpe
+        rpe: effectiveRpe,
+        weather: effectiveWeather
       } : null;
 
       setTimeout(() => {
@@ -1062,6 +1087,7 @@ const AthletePortal: React.FC = () => {
           setActualHeartRateValue('');
           setCurrentGpsRoute(null);
           setSelectedShoeId('');
+          setWorkoutWeather(undefined);
           setShowGpsTracker(false);
 
           if (completedWorkoutSnapshot && (completedWorkoutSnapshot.workoutType !== 'Descanso' || completedWorkoutSnapshot.distanceKm > 0 || completedWorkoutSnapshot.route)) {
@@ -1083,7 +1109,8 @@ const AthletePortal: React.FC = () => {
               rpe: completedWorkoutSnapshot.rpe,
               exercisesCount: completedWorkoutSnapshot.workout.exercises?.length || 0,
               structuredWorkout: resolveStructuredWorkoutForShare(completedWorkoutSnapshot.workout),
-              completedSteps: completedWorkoutSnapshot.route?.completedSteps || completedWorkoutSnapshot.workout.gpsRoute?.completedSteps || completedWorkoutSnapshot.workout.route?.completedSteps
+              completedSteps: completedWorkoutSnapshot.route?.completedSteps || completedWorkoutSnapshot.workout.gpsRoute?.completedSteps || completedWorkoutSnapshot.workout.route?.completedSteps,
+              weather: completedWorkoutSnapshot.weather
             });
           }
         }
@@ -1179,6 +1206,7 @@ const AthletePortal: React.FC = () => {
     setWorkoutStravaError('');
     setWorkoutStravaSuccess('');
     setCurrentGpsRoute(hasRecordedGpsRoute(workout.gpsRoute) ? workout.gpsRoute : null);
+    setWorkoutWeather(normalizeWorkoutWeather(workout.gpsRoute?.weather || workout.route?.weather));
     const savedShoeId = getWorkoutShoeId(workout);
     if (savedShoeId) {
       setSelectedShoeId(savedShoeId);
@@ -2543,7 +2571,8 @@ const AthletePortal: React.FC = () => {
                         rpe: todayWorkout.workout.rpe,
                         exercisesCount: todayWorkout.workout.exercises?.length || 0,
                         structuredWorkout: resolveStructuredWorkoutForShare(todayWorkout.workout),
-                        completedSteps: todayWorkout.workout.gpsRoute?.completedSteps || todayWorkout.workout.route?.completedSteps
+                        completedSteps: todayWorkout.workout.gpsRoute?.completedSteps || todayWorkout.workout.route?.completedSteps,
+                        weather: normalizeWorkoutWeather(todayWorkout.workout.gpsRoute?.weather || todayWorkout.workout.route?.weather)
                       });
                     }}
                     className="w-full font-black py-4 rounded-2xl flex items-center justify-center gap-2.5 bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-400 hover:to-teal-400 text-white shadow-lg shadow-emerald-500/25 transition-all active:scale-[0.98] uppercase italic tracking-wider text-xs sm:text-sm cursor-pointer"
@@ -2734,7 +2763,8 @@ const AthletePortal: React.FC = () => {
                   rpe: yesterdayWorkout.workout.rpe,
                   exercisesCount: yesterdayWorkout.workout.exercises?.length || 0,
                   structuredWorkout: resolveStructuredWorkoutForShare(yesterdayWorkout.workout),
-                  completedSteps: yesterdayWorkout.workout.gpsRoute?.completedSteps || yesterdayWorkout.workout.route?.completedSteps
+                  completedSteps: yesterdayWorkout.workout.gpsRoute?.completedSteps || yesterdayWorkout.workout.route?.completedSteps,
+                  weather: normalizeWorkoutWeather(yesterdayWorkout.workout.gpsRoute?.weather || yesterdayWorkout.workout.route?.weather)
                 });
               }}
               className="w-full font-black py-3 rounded-xl flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white shadow-md shadow-emerald-500/20 uppercase italic tracking-wider text-xs cursor-pointer active:scale-95 transition-all"
@@ -4703,6 +4733,16 @@ const AthletePortal: React.FC = () => {
                       })()}
                     </div>
 
+                    {/* Clima do Treino (Opcional) */}
+                    <WorkoutWeatherField
+                      value={workoutWeather}
+                      onChange={setWorkoutWeather}
+                      date={selectedWorkout.data.date}
+                      collapsible={!hasWorkoutWeather(workoutWeather)}
+                      isLight={isLight}
+                      disabled={isSaving}
+                    />
+
                     {/* 3. Feedback do Treino */}
                     <div className="space-y-2">
                       <label className={`text-[10px] font-black uppercase tracking-wider flex items-center gap-2 ${isLight ? 'text-slate-800' : 'text-slate-200'}`}>
@@ -4911,6 +4951,19 @@ const AthletePortal: React.FC = () => {
                     </div>
                   )}
 
+                  {!selectedWorkout.data.completed && !isStrengthWorkoutType(editWorkoutType || selectedWorkout.data.type) && (
+                    <WorkoutWeatherField
+                      value={workoutWeather}
+                      onChange={setWorkoutWeather}
+                      coords={extractFirstCoordinate(currentGpsRoute || selectedWorkout.data.gpsRoute)}
+                      date={selectedWorkout.data.date}
+                      recordedAt={currentGpsRoute?.recordedAt || selectedWorkout.data.gpsRoute?.recordedAt}
+                      collapsible={!hasWorkoutWeather(workoutWeather)}
+                      isLight={isLight}
+                      disabled={isSaving}
+                    />
+                  )}
+
                   {/* RELATÓRIO DE EXECUÇÃO (ENVIAR AO TREINADOR) - Only visible after marking the workout as completed */}
                   {selectedWorkout.data.completed && (
                     <div className={`p-6 rounded-[2rem] border space-y-6 transition-all ${
@@ -5079,7 +5132,7 @@ const AthletePortal: React.FC = () => {
                               </div>
                             </div>
 
-                            {activeRoute && (
+                            {activeRoute ? (
                               <RunRouteDetails
                                 route={activeRoute}
                                 isLight={isLight}
@@ -5089,6 +5142,11 @@ const AthletePortal: React.FC = () => {
                                 workoutTitle={selectedWorkout.data.customDescription || selectedWorkout.data.type}
                                 workoutDate={selectedWorkout.data.date}
                                 athleteName={activeAthlete?.name}
+                              />
+                            ) : (
+                              <WorkoutWeatherBadge
+                                weather={workoutWeather || selectedWorkout.data.gpsRoute?.weather}
+                                isLight={isLight}
                               />
                             )}
                           </div>
@@ -5112,6 +5170,18 @@ const AthletePortal: React.FC = () => {
                           }}
                         />
                       )}
+
+                      {/* Clima do treino (Opcional) */}
+                      <WorkoutWeatherField
+                        value={workoutWeather}
+                        onChange={setWorkoutWeather}
+                        coords={extractFirstCoordinate(currentGpsRoute || selectedWorkout.data.gpsRoute)}
+                        date={selectedWorkout.data.date}
+                        recordedAt={currentGpsRoute?.recordedAt || selectedWorkout.data.gpsRoute?.recordedAt}
+                        collapsible={!hasWorkoutWeather(workoutWeather)}
+                        isLight={isLight}
+                        disabled={isSaving}
+                      />
 
                       {/* 2. Percepção de Esforço (PSE) */}
                       <div className="space-y-3">
@@ -5585,7 +5655,8 @@ const AthletePortal: React.FC = () => {
                           rpe: rpeValue || selectedWorkout.data.rpe || (isStrength ? 6 : undefined),
                           exercisesCount: localExercises?.length || selectedWorkout.data.exercises?.length || 0,
                           structuredWorkout: resolveStructuredWorkoutForShare(selectedWorkout.data),
-                          completedSteps: currentGpsRoute?.completedSteps || selectedWorkout.data.gpsRoute?.completedSteps || selectedWorkout.data.route?.completedSteps
+                          completedSteps: currentGpsRoute?.completedSteps || selectedWorkout.data.gpsRoute?.completedSteps || selectedWorkout.data.route?.completedSteps,
+                          weather: normalizeWorkoutWeather(workoutWeather || currentGpsRoute?.weather || selectedWorkout.data.gpsRoute?.weather || selectedWorkout.data.route?.weather)
                         });
                         setSelectedWorkout(null);
                       }}
@@ -5908,7 +5979,8 @@ const AthletePortal: React.FC = () => {
                       workoutDescription: completedWorkoutPrompt.workout.customDescription || completedWorkoutPrompt.workout.description,
                       rpe: completedWorkoutPrompt.rpe,
                       structuredWorkout: resolveStructuredWorkoutForShare(completedWorkoutPrompt.workout),
-                      completedSteps: completedWorkoutPrompt.route?.completedSteps || completedWorkoutPrompt.workout.gpsRoute?.completedSteps || completedWorkoutPrompt.workout.route?.completedSteps
+                      completedSteps: completedWorkoutPrompt.route?.completedSteps || completedWorkoutPrompt.workout.gpsRoute?.completedSteps || completedWorkoutPrompt.workout.route?.completedSteps,
+                      weather: normalizeWorkoutWeather(completedWorkoutPrompt.route?.weather || completedWorkoutPrompt.workout.gpsRoute?.weather || completedWorkoutPrompt.workout.route?.weather)
                     });
                     setCompletedWorkoutPrompt(null);
                   }}

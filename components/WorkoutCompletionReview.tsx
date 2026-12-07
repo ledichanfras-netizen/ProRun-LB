@@ -11,6 +11,8 @@ import { IntervalSplitsTable } from './IntervalSplitsTable';
 import { ShoeSelectorField } from './ShoeSelectorField';
 import { RunMetricsGrid } from './RunMetricsGrid';
 import { WorkoutMap } from './WorkoutMap';
+import { WorkoutWeatherField } from './WorkoutWeatherField';
+import { extractFirstCoordinate, normalizeWorkoutWeather, type WorkoutWeather } from '../utils/workoutWeather';
 
 export function WorkoutCompletionReview({ route, onConfirm, onBack, shoes, plan, archivedPlans, workoutType, initialShoeId, structuredWorkout, workoutDescription }: {
   route: RouteData;
@@ -36,6 +38,10 @@ export function WorkoutCompletionReview({ route, onConfirm, onBack, shoes, plan,
     }
     return '';
   });
+  const [weather, setWeather] = useState<WorkoutWeather | undefined>(() =>
+    normalizeWorkoutWeather(route.weather)
+  );
+  const firstCoord = useMemo(() => extractFirstCoordinate(route), [route]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const lock = useRef(false);
@@ -51,6 +57,7 @@ export function WorkoutCompletionReview({ route, onConfirm, onBack, shoes, plan,
     if (!Number.isFinite(km) || km <= 0 || seconds <= 0) { setError('Preencha a distância e o tempo real do treino.'); return; }
     lock.current = true; setSaving(true); setError('');
     const chosenShoe = (shoes || []).find((s) => s.id === selectedShoeId);
+    const normalizedWeather = normalizeWorkoutWeather(weather);
     try {
       await onConfirm({
         ...route,
@@ -59,6 +66,7 @@ export function WorkoutCompletionReview({ route, onConfirm, onBack, shoes, plan,
         avgPace: formatPace(seconds, km),
         shoeId: chosenShoe ? chosenShoe.id : undefined,
         shoeName: chosenShoe ? formatShoeLabel(chosenShoe) : undefined,
+        ...(normalizedWeather ? { weather: normalizedWeather } : {}),
         completion: { rpe: Number(rpe), observations: observations.trim() },
       });
     } catch (err) {
@@ -115,6 +123,15 @@ export function WorkoutCompletionReview({ route, onConfirm, onBack, shoes, plan,
           disabled={saving}
         />
       )}
+      <WorkoutWeatherField
+        value={weather}
+        onChange={setWeather}
+        coords={firstCoord}
+        recordedAt={route.recordedAt}
+        autoFetchOnMount={Boolean(firstCoord && !route.weather)}
+        isLight={false}
+        disabled={saving}
+      />
       <RpeSelector value={rpe} disabled={saving} onChange={value => { setRpe(value); setError(''); }} />
       <label className="block text-xs font-black uppercase italic tracking-wide text-slate-300">Observações<textarea aria-label="Observações" value={observations} onChange={e => { setObservations(e.target.value); setError(''); }} className="pro-input block w-full mt-2 min-h-24" placeholder="Como você se sentiu? Dor, cansaço, clima ou outros detalhes." maxLength={3000} /></label>
       {error && <p role="alert" className="text-red-400 text-sm font-semibold">{error}</p>}

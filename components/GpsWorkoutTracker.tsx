@@ -2831,6 +2831,7 @@ export const GpsWorkoutTracker: React.FC<GpsWorkoutTrackerProps> = ({
                       elevationGainMeters: gpxParsedRoute.elevationGainMeters,
                       avgHeartRate: gpxParsedRoute.avgHeartRate,
                       route: gpxParsedRoute,
+                      weather: gpxParsedRoute.weather,
                       workoutType: workoutType,
                       structuredWorkout: activeStructured || undefined,
                       completedSteps: gpxParsedRoute.completedSteps

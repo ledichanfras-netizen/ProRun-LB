@@ -280,6 +280,15 @@ export interface TrainingWeek {
         completion?: { rpe: number; observations: string };
         shoeId?: string;
         shoeName?: string;
+        weather?: {
+          condition?: 'sun' | 'cloudy' | 'rain' | 'wind';
+          temperatureC?: number;
+          humidityPct?: number;
+          windKmh?: number;
+          apparentTempC?: number;
+          source?: 'auto_gps' | 'manual';
+          fetchedAt?: string;
+        };
         avgCadence?: number; // SPM
         maxCadence?: number;
         calories?: number; // kcal

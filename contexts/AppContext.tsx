@@ -89,7 +89,8 @@ interface AppContextType {
     workoutType?: string,
     customDescription?: string,
     workoutDate?: string,
-    shoeId?: string | null
+    shoeId?: string | null,
+    weather?: import('../utils/workoutWeather').WorkoutWeather | null
   ) => Promise<void>;
   saveCoachWorkoutFeedback: (params: {
     athleteId: string;
@@ -939,7 +940,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     workoutType?: string,
     customDescription?: string,
     workoutDate?: string,
-    shoeId?: string | null
+    shoeId?: string | null,
+    weather?: import('../utils/workoutWeather').WorkoutWeather | null
   ) => {
     const { data: sessionData } = await safeGetSession();
     if (!sessionData.session) {
@@ -984,6 +986,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         customDescription,
         workoutDate,
         shoeId,
+        weather,
       },
     });
 

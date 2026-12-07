@@ -27,7 +27,7 @@ import {
   importStravaActivityDetail,
 } from '../services/stravaService';
 import { formatDistance } from '../utils/formatDistance';
-import { formatDuration, hasRecordedGpsRoute, parseGpxFile } from '../utils/gpsUtils';
+import { decodePolyline, formatDuration, hasRecordedGpsRoute, parseGpxFile } from '../utils/gpsUtils';
 import { getWorkoutDateString } from '../utils/time';
 import { activityDistance } from '../utils/trainingActivities';
 import {
@@ -39,6 +39,30 @@ import {
   parseDurationTextToSeconds,
   parseTcxWorkout,
 } from '../utils/workoutExport';
+import { extractFirstCoordinate, fetchWorkoutWeather } from '../utils/workoutWeather';
+
+async function attachAutoWeather(routeData: any, date?: string, startTime?: string) {
+  if (!routeData || typeof routeData !== 'object' || routeData.weather) return routeData;
+  try {
+    let coord = extractFirstCoordinate(routeData);
+    if (!coord && typeof routeData.polyline === 'string' && routeData.polyline.trim()) {
+      const decoded = decodePolyline(routeData.polyline);
+      if (decoded.length > 0) coord = decoded[0];
+    }
+    if (!coord) return routeData;
+    const weather = await fetchWorkoutWeather({
+      lat: coord[0],
+      lng: coord[1],
+      date,
+      time: startTime,
+      recordedAt: routeData.recordedAt,
+      timeoutMs: 2500,
+    });
+    return weather ? { ...routeData, weather } : routeData;
+  } catch {
+    return routeData;
+  }
+}
 
 interface StravaSyncModalProps {
   isOpen: boolean;
@@ -360,6 +384,8 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
         routeData = parsed;
       }
 
+      routeData = await attachAutoWeather(routeData, date, startTime);
+
       const match = findScheduledMatchForDate(date);
       if (match) {
         await onImportIntoScheduledWorkout({
@@ -422,6 +448,11 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
     setSuccessMsg('');
     try {
       const payload = await importStravaActivityDetail(athlete.id, activity.stravaActivityId, athlete.weight || 70);
+      const enrichedRoute = await attachAutoWeather(
+        { ...payload.routeData, stravaActivityId: payload.stravaActivityId },
+        payload.date,
+        payload.startTime
+      );
       const match = mode === 'auto' ? findScheduledMatchForDate(payload.date) : null;
 
       if (match) {
@@ -432,7 +463,7 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
           durationStr: payload.durationStr,
           avgHeartRate: payload.avgHeartRate,
           feedback: payload.notes || `Importado do Strava: ${payload.title}`,
-          gpsRoute: { ...payload.routeData, stravaActivityId: payload.stravaActivityId },
+          gpsRoute: enrichedRoute,
         });
         setSuccessMsg(`"${payload.title}" importado e vinculado ao treino de ${payload.date.split('-').reverse().join('/')}.`);
         onNotify?.('Strava sincronizado', `${payload.title} (${formatDistance(payload.distanceKm)} km) concluído na planilha.`, 'success');
@@ -449,7 +480,7 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
           actualDuration: payload.durationStr,
           avgHeartRate: payload.avgHeartRate,
           feedback: payload.notes || 'Importado do Strava',
-          gpsRoute: { ...payload.routeData, stravaActivityId: payload.stravaActivityId },
+          gpsRoute: enrichedRoute,
           stravaActivityId: payload.stravaActivityId,
           createdAt: new Date().toISOString(),
         };
@@ -477,6 +508,11 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
     try {
       for (const act of pending) {
         const payload = await importStravaActivityDetail(athlete.id, act.stravaActivityId, athlete.weight || 70);
+        const enrichedRoute = await attachAutoWeather(
+          { ...payload.routeData, stravaActivityId: payload.stravaActivityId },
+          payload.date,
+          payload.startTime
+        );
         const match = findScheduledMatchForDate(payload.date);
         if (match) {
           await onImportIntoScheduledWorkout({
@@ -486,7 +522,7 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
             durationStr: payload.durationStr,
             avgHeartRate: payload.avgHeartRate,
             feedback: payload.notes || `Importado do Strava: ${payload.title}`,
-            gpsRoute: { ...payload.routeData, stravaActivityId: payload.stravaActivityId },
+            gpsRoute: enrichedRoute,
           });
         } else {
           await onImportAsFreeRun({
@@ -501,7 +537,7 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
             actualDuration: payload.durationStr,
             avgHeartRate: payload.avgHeartRate,
             feedback: payload.notes || 'Importado do Strava',
-            gpsRoute: { ...payload.routeData, stravaActivityId: payload.stravaActivityId },
+            gpsRoute: enrichedRoute,
             stravaActivityId: payload.stravaActivityId,
             createdAt: new Date().toISOString(),
           });

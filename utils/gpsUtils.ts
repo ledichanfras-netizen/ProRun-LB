@@ -8,6 +8,7 @@
 import type { StepTargetType, StepType, StructuredWorkout } from '../types.ts';
 import { paceFromTotals, crossingSeconds } from './runCalculations.ts';
 import { type KmSplit, type TelemetryPoint, calculateRunningCalories, compactWorkoutTelemetry } from './runningMetrics.ts';
+import type { WorkoutWeather } from './workoutWeather.ts';
 
 export interface GpsPoint {
   lat: number;
@@ -33,6 +34,7 @@ export interface RouteData {
   completion?: { rpe: number; observations: string };
   shoeId?: string;
   shoeName?: string;
+  weather?: WorkoutWeather;
   calories?: number; // kcal
   kmSplits?: KmSplit[]; // Parciais por KM
   telemetrySamples?: TelemetryPoint[]; // Stream de telemetria compactado

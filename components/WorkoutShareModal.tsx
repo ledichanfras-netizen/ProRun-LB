@@ -31,7 +31,8 @@ import {
   Map as MapIcon,
   LocateFixed,
   Trophy,
-  Zap
+  Zap,
+  CloudSun
 } from 'lucide-react';
 import {shareMapMetrics} from '../utils/shareMapMetrics';
 import {projectShareMapPoint} from '../utils/socialCardUtils';
@@ -62,6 +63,12 @@ import {
   type IntervalWorkoutMetricsReport,
 } from '../utils/intervalMetrics';
 
+import {
+  formatWorkoutWeatherCompact,
+  normalizeWorkoutWeather,
+  type WorkoutWeather,
+} from '../utils/workoutWeather';
+
 export interface WorkoutShareData {
   title?: string;
   workoutDescription?: string;
@@ -74,6 +81,7 @@ export interface WorkoutShareData {
   avgHeartRate?: number;
   calories?: number;
   route?: RouteData | null;
+  weather?: WorkoutWeather;
   workoutType?: string;
   initialPhotoUrl?: string;
   initialBackgroundType?: BackgroundType;
@@ -728,6 +736,7 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
   const [showRoute, setShowRoute] = useState<boolean>(true);
   const [showElevation, setShowElevation] = useState<boolean>(true);
   const [showHeartRate, setShowHeartRate] = useState<boolean>(true);
+  const [showWeather, setShowWeather] = useState<boolean>(true);
   const [showLogo, setShowLogo] = useState<boolean>(true);
   const [customTitle, setCustomTitle] = useState<string>(data.title || data.workoutType || 'Treino Concluído');
 
@@ -784,6 +793,14 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
     if(typeof raw==='string'){try{return JSON.parse(raw);}catch{return null;}}
     return raw;
   },[data]);
+  const resolvedWeather = React.useMemo(
+    () => normalizeWorkoutWeather(data.weather || savedRoute?.weather),
+    [data.weather, savedRoute?.weather]
+  );
+  const weatherLabel = React.useMemo(
+    () => formatWorkoutWeatherCompact(resolvedWeather),
+    [resolvedWeather]
+  );
   const kmMetrics=React.useMemo(()=>shareMapMetrics(points, savedRoute?.totalDistanceKm || data.distanceKm,Array.isArray(savedRoute?.kmSplits)?savedRoute.kmSplits:[]),[points,savedRoute,data.distanceKm]);
   const hasKmPaces=kmMetrics.markers.some(marker=>!!marker.pace);
 
@@ -1206,14 +1223,22 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
                           isMapOverlay={true}
                         />
                         <div className="mt-1.5 flex items-center justify-between gap-2">
-                          <p className="text-[8px] font-bold uppercase tracking-wide truncate">{data.athleteName || 'ProRun LB'}</p>
+                          <p className="text-[8px] font-bold uppercase tracking-wide truncate">
+                            {data.athleteName || 'ProRun LB'}
+                            {showWeather && weatherLabel ? ` · ${weatherLabel}` : ''}
+                          </p>
                           <p className="text-[6.5px] opacity-70 shrink-0">Mapa 3D: OpenFreeMap · Esri · AWS</p>
                         </div>
                       </>
                     ) : (
                       <>
                         {showLogo && <img src={processedLogoUrl} alt="ProRun LB" className="w-24 h-12 object-contain object-left mb-2" />}
-                        <h3 className="font-black italic text-lg leading-tight mb-3 break-words">{customTitle}</h3>
+                        <h3 className={`font-black italic text-lg leading-tight break-words ${showWeather && weatherLabel ? 'mb-1' : 'mb-3'}`}>{customTitle}</h3>
+                        {showWeather && weatherLabel && (
+                          <p className="text-[10px] font-bold tracking-wide text-amber-200 mb-2.5">
+                            {weatherLabel}
+                          </p>
+                        )}
                         <div className="grid grid-cols-2 gap-x-3 gap-y-2">
                           <div><p className="text-[10px] opacity-90">Distância</p><p className="text-xl font-black italic">{data.distanceKm.toFixed(2).replace('.', ',')} <span className="text-xs">km</span></p></div>
                           <div><p className="text-[10px] opacity-90">Pace geral</p><p className="text-xl font-black italic">{data.avgPace} <span className="text-xs">/km</span></p></div>
@@ -1700,10 +1725,10 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
                       </div>
                     )}
 
-                    {/* Linha Extra Opcional Minimalista (FC ou Elevação se ativos) */}
-                    {!showIntervalMetrics && ((showHeartRate && data.avgHeartRate) || (showElevation && data.elevationGainMeters)) && (
-                      <div className="flex items-center justify-center gap-3 pt-0.5">
-                        {showHeartRate && data.avgHeartRate && (
+                    {/* Linha Extra Opcional Minimalista (FC, Elevação ou Clima se ativos) */}
+                    {((showHeartRate && data.avgHeartRate && !showIntervalMetrics) || (showElevation && data.elevationGainMeters && !showIntervalMetrics) || (showWeather && weatherLabel)) && (
+                      <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 pt-0.5">
+                        {!showIntervalMetrics && showHeartRate && data.avgHeartRate && (
                           <span
                             className="text-[9px] font-black uppercase tracking-wider flex items-center gap-1"
                             style={{
@@ -1714,7 +1739,7 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
                             ♥ {data.avgHeartRate} bpm
                           </span>
                         )}
-                        {showElevation && data.elevationGainMeters && (
+                        {!showIntervalMetrics && showElevation && data.elevationGainMeters && (
                           <span
                             className="text-[9px] font-black uppercase tracking-wider"
                             style={{
@@ -1723,6 +1748,17 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
                             }}
                           >
                             ⛰ +{data.elevationGainMeters}m
+                          </span>
+                        )}
+                        {showWeather && weatherLabel && (
+                          <span
+                            className="text-[9px] font-black tracking-wide"
+                            style={{
+                              color: isDarkText ? '#000000' : '#fde68a',
+                              textShadow: isDarkText ? '0 1px 2px rgba(255,255,255,0.9)' : '0 1px 3px rgba(0,0,0,0.95)'
+                            }}
+                          >
+                            {weatherLabel}
                           </span>
                         )}
                       </div>
@@ -1774,6 +1810,17 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
                   >
                     {data.date || new Date().toLocaleDateString('pt-BR')}
                   </p>
+                  {showWeather && weatherLabel && (
+                    <p
+                      className="text-[8.5px] font-extrabold tracking-wide transition-colors"
+                      style={{
+                        color: isDarkText ? '#000000' : '#fde68a',
+                        textShadow: isDarkText ? '0 1px 2px rgba(255,255,255,0.9)' : '0 1px 2px rgba(0,0,0,0.95)'
+                      }}
+                    >
+                      {weatherLabel}
+                    </p>
+                  )}
                 </div>
 
                 {/* Logo da Marca - Fundo Preto Original ProRun */}
@@ -2925,7 +2972,7 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
                 <span className="text-[10px] font-black uppercase tracking-wider text-slate-300 block">
                   Exibir Métricas Complementares:
                 </span>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <button
                     type="button"
                     onClick={() => {
@@ -2970,6 +3017,22 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
                     <HeartPulse className="w-3.5 h-3.5" />
                     <span className="text-[10px] font-black uppercase block">Frequência (FC)</span>
                     <span className="text-[7.5px] text-slate-400">{showHeartRate ? '✓ Ativo' : 'Oculto'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setShowWeather(!showWeather)}
+                    className={`p-2 rounded-xl border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
+                      showWeather
+                        ? 'bg-amber-500/20 border-amber-500 text-amber-300 font-bold'
+                        : 'bg-slate-900/60 border-white/10 text-slate-500'
+                    }`}
+                  >
+                    <CloudSun className="w-3.5 h-3.5" />
+                    <span className="text-[10px] font-black uppercase block">Clima</span>
+                    <span className="text-[7.5px] text-slate-400">
+                      {!weatherLabel ? 'Sem dados' : showWeather ? '✓ Ativo' : 'Oculto'}
+                    </span>
                   </button>
                 </div>
               </div>

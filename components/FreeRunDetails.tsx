@@ -9,6 +9,7 @@ import { formatShoeLabel } from '../utils/shoeUtils';
 import { buildGpxDocument, buildTcxDocument, downloadWorkoutFile } from '../utils/workoutExport';
 import { RunMetricsGrid } from './RunMetricsGrid';
 import { RunRouteDetails } from './RunRouteDetails';
+import { WorkoutWeatherBadge } from './WorkoutWeatherBadge';
 
 const COACH_REACTIONS = ['👏', '🔥', '💪', '🎯'];
 
@@ -284,9 +285,12 @@ export function FreeRunDetails({
             workoutDate={run.date}
           />
         ) : (
-          <p className="text-xs text-slate-400">
-            Registro manual: mapa, parciais e gráficos aparecem quando há dados GPS registrados.
-          </p>
+          <div className="space-y-3">
+            <WorkoutWeatherBadge weather={run.gpsRoute?.weather || run.route?.weather} isLight={isLight} />
+            <p className="text-xs text-slate-400">
+              Registro manual: mapa, parciais e gráficos aparecem quando há dados GPS registrados.
+            </p>
+          </div>
         )}
       </div>
     </div>,

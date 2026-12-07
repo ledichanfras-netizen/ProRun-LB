@@ -17,6 +17,7 @@ export default defineConfig(({ mode }) => {
       dedupe: ['react', 'react-dom']
     },
     optimizeDeps: {
+      holdUntilCrawlEnd: false,
       include: ['react', 'react-dom', 'react-router-dom', 'lucide-react', 'recharts', 'framer-motion']
     },
     build: {
@@ -26,7 +27,8 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       port: 3000,
-      host: '0.0.0.0'
+      host: '0.0.0.0',
+      hmr: false
     }
   };
 });

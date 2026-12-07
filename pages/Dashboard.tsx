@@ -56,12 +56,19 @@ import {
   Tooltip,
   ResponsiveContainer,
   AreaChart,
+  ComposedChart,
   Area,
   Line,
   Legend,
   ReferenceLine,
 } from 'recharts';
-import { calculateATL_CTL_TSB, parseWorkoutDurationToMinutes } from '../utils/stressModel';
+import {
+  buildSimplifiedLoadTimeline,
+  calculateATL_CTL_TSB,
+  getLoadThermometerInfo,
+  parseWorkoutDurationToMinutes,
+  type SimplifiedLoadPoint,
+} from '../utils/stressModel';
 
 export default function Dashboard() {
   const {
@@ -81,6 +88,7 @@ export default function Dashboard() {
 
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [activeEvolutionChartTab, setActiveEvolutionChartTab] = useState<'stress' | 'readiness'>('stress');
+  const [stressChartMode, setStressChartMode] = useState<'simple' | 'technical'>('simple');
   const [showAdvancedPhysiology, setShowAdvancedPhysiology] = useState(userRole === 'coach');
   const [showReportModal, setShowReportModal] = useState(false);
   const [replyTargetKey, setReplyTargetKey] = useState<string | null>(null);
@@ -215,6 +223,16 @@ export default function Dashboard() {
     return stressTimeline[0] || { ctl: 0, atl: 0, tsb: 0 };
   }, [stressTimeline, today]);
 
+  const simplifiedLoadTimeline = useMemo(
+    () => buildSimplifiedLoadTimeline(stressTimeline, today),
+    [stressTimeline, today]
+  );
+
+  const thermometerInfo = useMemo(
+    () => getLoadThermometerInfo(currentStress?.tsb ?? 0),
+    [currentStress?.tsb]
+  );
+
   const unifiedReadiness = useMemo(
     () => computeUnifiedReadiness(activeAthlete, currentStress?.tsb ?? 0, today),
     [activeAthlete, currentStress?.tsb, today]
@@ -234,31 +252,6 @@ export default function Dashboard() {
     () => computeConsistencyGoals(activeAthlete, athletePlan, today),
     [activeAthlete, athletePlan, today]
   );
-
-  const getTsbZoneInfo = (tsb: number) => {
-    if (tsb > 10) {
-      return {
-        name: 'Recuperado e Pronto (Frescor Alto)',
-        desc: 'Corpo descansado e pronto para render o máximo em provas ou treinos fortes.',
-      };
-    }
-    if (tsb >= -10 && tsb <= 10) {
-      return {
-        name: 'Equilibrado (Transição e Ajustes)',
-        desc: 'Equilíbrio estável entre cansaço acumulado e recuperação.',
-      };
-    }
-    if (tsb >= -30 && tsb < -10) {
-      return {
-        name: 'Zona de Evolução (Carga Ótima)',
-        desc: 'Estresse produtivo que estimula adaptação e ganho de condicionamento.',
-      };
-    }
-    return {
-      name: 'Fadiga Muito Alta (Cuidado)',
-      desc: 'Cansaço acumulado elevado; vale reduzir volume ou intensidade para recuperar.',
-    };
-  };
 
   const readinessConfrontation = useMemo(() => {
     if (!activeAthlete || !currentStress) return null;
@@ -1018,16 +1011,16 @@ export default function Dashboard() {
         </section>
       )}
 
-      {/* Seção Avançada de Fisiologia (Recolhida por padrão para o Aluno, Aberta para o Treinador) */}
+      {/* Seção de Evolução de Carga e Prontidão */}
       {activeAthlete && (
         <section className={`p-6 rounded-3xl border shadow-sm space-y-5 ${surface}`}>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-black tracking-tight flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-emerald-500" /> Ciência da Carga (CTL, ATL, TSB e ACWR)
+                <TrendingUp className="w-4 h-4 text-emerald-500" /> Evolução de Carga e Prontidão
               </h2>
               <p className={`text-xs mt-0.5 ${muted}`}>
-                Estado atual: <strong className={isLight ? 'text-slate-900' : 'text-white'}>{getTsbZoneInfo(currentStress?.tsb ?? 0).name}</strong> · ACWR {acwrData.formatted} ({acwrData.label.split(' (')[0]})
+                Estado atual: <strong className={isLight ? 'text-slate-900' : 'text-white'}>{thermometerInfo.title}</strong> · {acwrData.formatted !== '--' ? `Equilíbrio ${acwrData.formatted} (${acwrData.label.split(' (')[0]})` : 'Construindo base inicial'}
               </p>
             </div>
 
@@ -1046,7 +1039,7 @@ export default function Dashboard() {
                 </>
               ) : (
                 <>
-                  Ver métricas avançadas <ChevronDown className="w-4 h-4" />
+                  Ver evolução de carga <ChevronDown className="w-4 h-4" />
                 </>
               )}
             </button>
@@ -1058,7 +1051,7 @@ export default function Dashboard() {
                 <div className={`p-4 rounded-2xl border ${subtleCard}`}>
                   <div className="flex items-start justify-between">
                     <div>
-                      <span className="text-xs font-bold text-sky-600 dark:text-sky-400">Condicionamento (CTL)</span>
+                      <span className="text-xs font-bold text-sky-600 dark:text-sky-400">Condicionamento (Base)</span>
                       <h3 className="text-2xl font-black tabular-nums mt-1">
                         {currentStress ? Math.round(currentStress.ctl) : '0'} <span className="text-xs font-semibold">pts</span>
                       </h3>
@@ -1066,47 +1059,46 @@ export default function Dashboard() {
                     <TrendingUp className="w-4 h-4 text-sky-500" />
                   </div>
                   <p className={`text-xs mt-2 leading-snug ${muted}`}>
-                    Base aeróbia acumulada nos últimos 42 dias.
+                    Base aeróbia acumulada nos últimos 42 dias (CTL).
                   </p>
                 </div>
 
                 <div className={`p-4 rounded-2xl border ${subtleCard}`}>
                   <div className="flex items-start justify-between">
                     <div>
-                      <span className="text-xs font-bold text-rose-600 dark:text-rose-400">Fadiga Aguda (ATL)</span>
+                      <span className="text-xs font-bold text-orange-600 dark:text-orange-400">Esforço da Semana</span>
                       <h3 className="text-2xl font-black tabular-nums mt-1">
                         {currentStress ? Math.round(currentStress.atl) : '0'} <span className="text-xs font-semibold">pts</span>
                       </h3>
                     </div>
-                    <Flame className="w-4 h-4 text-rose-500" />
+                    <Flame className="w-4 h-4 text-orange-500" />
                   </div>
                   <p className={`text-xs mt-2 leading-snug ${muted}`}>
-                    Carga recente dos últimos 7 dias que gera estímulo.
+                    Peso dos treinos dos últimos 7 dias (ATL).
                   </p>
                 </div>
 
                 <div className={`p-4 rounded-2xl border ${subtleCard}`}>
                   <div className="flex items-start justify-between">
                     <div>
-                      <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">Frescor / Forma (TSB)</span>
-                      <h3 className="text-2xl font-black tabular-nums mt-1">
-                        {currentStress ? (currentStress.tsb > 0 ? `+${Math.round(currentStress.tsb)}` : Math.round(currentStress.tsb)) : '0'}{' '}
-                        <span className="text-xs font-semibold">pts</span>
+                      <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400">Estado do Corpo</span>
+                      <h3 className="text-lg font-black mt-1 leading-tight">
+                        {thermometerInfo.shortLabel}
                       </h3>
                     </div>
                     <Zap className="w-4 h-4 text-emerald-500" />
                   </div>
                   <p className={`text-xs mt-2 leading-snug ${muted}`}>
-                    Diferença CTL − ATL. Negativo leve indica carga produtiva; positivo indica descanso.
+                    {thermometerInfo.desc}
                   </p>
                 </div>
 
                 <div className={`p-4 rounded-2xl border ${subtleCard}`}>
                   <div className="flex items-start justify-between">
                     <div>
-                      <span className="text-xs font-bold text-amber-600 dark:text-amber-400">Razão de Carga (ACWR)</span>
+                      <span className="text-xs font-bold text-amber-600 dark:text-amber-400">Ritmo de Evolução</span>
                       <h3 className="text-2xl font-black tabular-nums mt-1">
-                        {acwrData.formatted} <span className="text-xs font-semibold">ratio</span>
+                        {acwrData.formatted} <span className="text-xs font-semibold">×</span>
                       </h3>
                     </div>
                     <ShieldCheck className="w-4 h-4 text-amber-500" />
@@ -1138,53 +1130,174 @@ export default function Dashboard() {
                 </div>
               )}
 
-              {/* Gráfico de Evolução */}
+              {/* Gráfico de Evolução Simplificado (Base vs Esforço + Faixa Segura) */}
               <div className={`border rounded-2xl p-4 sm:p-5 space-y-4 ${subtleCard}`}>
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                   <div>
                     <h3 className="text-sm font-black">Evolução Gráfica de Carga e Prontidão</h3>
                     <p className={`text-xs mt-0.5 ${muted}`}>
                       {activeEvolutionChartTab === 'stress'
-                        ? 'Condicionamento (CTL), Fadiga (ATL) e Frescor (TSB)'
+                        ? stressChartMode === 'simple'
+                          ? 'Compare o Condicionamento (azul) com o Esforço da Semana (laranja) dentro da Zona Segura (verde)'
+                          : 'Modo Técnico: Condicionamento (CTL), Fadiga (ATL) e Frescor (TSB)'
                         : 'Histórico diário de Prontidão (0–100%) e Motivação'}
                     </p>
                   </div>
 
-                  <div className={`flex items-center gap-1 p-1 rounded-xl border ${
-                    isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-700'
-                  }`}>
-                    <button
-                      type="button"
-                      onClick={() => setActiveEvolutionChartTab('stress')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                        activeEvolutionChartTab === 'stress'
-                          ? 'bg-emerald-600 text-white'
-                          : isLight
-                          ? 'text-slate-600 hover:text-slate-900'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      Fisiologia & Carga
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveEvolutionChartTab('readiness')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
-                        activeEvolutionChartTab === 'readiness'
-                          ? 'bg-emerald-600 text-white'
-                          : isLight
-                          ? 'text-slate-600 hover:text-slate-900'
-                          : 'text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      Histórico de Prontidão
-                    </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className={`flex items-center gap-1 p-1 rounded-xl border ${
+                      isLight ? 'bg-white border-slate-200' : 'bg-slate-900 border-slate-700'
+                    }`}>
+                      <button
+                        type="button"
+                        onClick={() => setActiveEvolutionChartTab('stress')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                          activeEvolutionChartTab === 'stress'
+                            ? 'bg-emerald-600 text-white'
+                            : isLight
+                            ? 'text-slate-600 hover:text-slate-900'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        Evolução da Carga
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setActiveEvolutionChartTab('readiness')}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                          activeEvolutionChartTab === 'readiness'
+                            ? 'bg-emerald-600 text-white'
+                            : isLight
+                            ? 'text-slate-600 hover:text-slate-900'
+                            : 'text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        Histórico de Prontidão
+                      </button>
+                    </div>
+
+                    {activeEvolutionChartTab === 'stress' && (
+                      <button
+                        type="button"
+                        onClick={() => setStressChartMode((prev) => (prev === 'simple' ? 'technical' : 'simple'))}
+                        className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold transition-colors cursor-pointer ${
+                          stressChartMode === 'technical'
+                            ? 'border-emerald-500 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                            : isLight
+                            ? 'bg-white border-slate-200 text-slate-600 hover:text-slate-900'
+                            : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {stressChartMode === 'simple' ? 'Modo Técnico (CTL/ATL/TSB)' : 'Voltar para Visão Simples'}
+                      </button>
+                    )}
                   </div>
                 </div>
 
-                <div style={{ height: 300, width: '100%', minWidth: 0 }}>
+                <div style={{ height: 290, width: '100%', minWidth: 0 }}>
                   {activeEvolutionChartTab === 'stress' ? (
-                    stressTimeline.length > 0 ? (
+                    stressChartMode === 'simple' ? (
+                      simplifiedLoadTimeline.length > 0 ? (
+                        <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                          <ComposedChart data={simplifiedLoadTimeline} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
+                            <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={isLight ? '#cbd5e1' : '#334155'} />
+                            <XAxis
+                              dataKey="dateStr"
+                              axisLine={false}
+                              tickLine={false}
+                              minTickGap={22}
+                              tick={{ fill: isLight ? '#334155' : '#e2e8f0', fontSize: 10, fontWeight: 700 }}
+                            />
+                            <YAxis
+                              domain={[0, 'auto']}
+                              axisLine={false}
+                              tickLine={false}
+                              tick={{ fill: isLight ? '#475569' : '#cbd5e1', fontSize: 10, fontWeight: 700 }}
+                            />
+                            <Tooltip
+                              content={({ active, payload }) => {
+                                if (!active || !payload?.length) return null;
+                                const point = payload[0]?.payload as SimplifiedLoadPoint | undefined;
+                                if (!point) return null;
+                                const statusLabel =
+                                  point.loadStatus === 'overload'
+                                    ? 'Acima da zona segura (atenção)'
+                                    : point.loadStatus === 'optimal'
+                                    ? 'Dentro da zona segura'
+                                    : point.loadStatus === 'recovery'
+                                    ? 'Semana leve / recuperação'
+                                    : 'Construindo base inicial';
+                                const statusTone =
+                                  point.loadStatus === 'overload'
+                                    ? 'text-rose-500'
+                                    : point.loadStatus === 'optimal'
+                                    ? 'text-emerald-500'
+                                    : point.loadStatus === 'recovery'
+                                    ? 'text-sky-500'
+                                    : 'text-slate-400';
+
+                                return (
+                                  <div
+                                    className={`rounded-2xl border px-3.5 py-2.5 text-xs shadow-lg space-y-1 ${
+                                      isLight
+                                        ? 'bg-white border-slate-200 text-slate-900'
+                                        : 'bg-slate-900 border-slate-700 text-slate-100'
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-3">
+                                      <span className="font-black">{point.dateStr}</span>
+                                      {point.workoutType && (
+                                        <span className={`text-[11px] font-bold ${muted}`}>{point.workoutType}</span>
+                                      )}
+                                    </div>
+                                    <div className="font-bold text-blue-500">
+                                      Condicionamento (Base): {Math.round(point.ctl)} pts
+                                    </div>
+                                    <div className="font-bold text-orange-500">
+                                      Esforço da Semana: {Math.round(point.atl)} pts
+                                    </div>
+                                    <div className="font-semibold text-emerald-500">
+                                      Zona Segura: {Math.round(point.safeRange[0])}–{Math.round(point.safeRange[1])} pts
+                                    </div>
+                                    <div className={`pt-0.5 text-[11px] font-black ${statusTone}`}>{statusLabel}</div>
+                                  </div>
+                                );
+                              }}
+                            />
+                            <Area
+                              type="monotone"
+                              dataKey="safeRange"
+                              name="Zona Segura de Evolução"
+                              stroke="none"
+                              fill="#10b981"
+                              fillOpacity={isLight ? 0.16 : 0.2}
+                              activeDot={false}
+                              isAnimationActive={false}
+                            />
+                            <Line
+                              type="monotone"
+                              dataKey="ctl"
+                              name="Condicionamento (Base)"
+                              stroke="#3b82f6"
+                              strokeWidth={3}
+                              dot={false}
+                            />
+                            <Line
+                              type="monotone"
+                              dataKey="atl"
+                              name="Esforço da Semana"
+                              stroke="#f97316"
+                              strokeWidth={2.5}
+                              dot={false}
+                            />
+                          </ComposedChart>
+                        </ResponsiveContainer>
+                      ) : (
+                        <div className={`h-full flex items-center justify-center text-xs ${muted}`}>
+                          Registre treinos concluídos com PSE para mapear a evolução de carga.
+                        </div>
+                      )
+                    ) : stressTimeline.length > 0 ? (
                       <ResponsiveContainer width="100%" height="100%" minWidth={0}>
                         <AreaChart data={stressTimeline} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                           <defs>
@@ -1278,6 +1391,105 @@ export default function Dashboard() {
                     </div>
                   )}
                 </div>
+
+                {/* Legenda Intuitiva + Termômetro de Estado Atual (4 níveis) */}
+                {activeEvolutionChartTab === 'stress' && (
+                  <div className="space-y-4 pt-1">
+                    {stressChartMode === 'simple' && simplifiedLoadTimeline.length > 0 && (
+                      <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-[11px] font-bold">
+                        <span className="flex items-center gap-1.5">
+                          <span className="w-4 h-1 rounded-full bg-blue-500 inline-block" />
+                          Condicionamento (Base)
+                        </span>
+                        <span className="flex items-center gap-1.5">
+                          <span className="w-4 h-1 rounded-full bg-orange-500 inline-block" />
+                          Esforço da Semana
+                        </span>
+                        <span className="flex items-center gap-1.5">
+                          <span className="w-4 h-2.5 rounded-sm bg-emerald-500/25 border border-emerald-500/40 inline-block" />
+                          Zona Segura de Evolução
+                        </span>
+                      </div>
+                    )}
+
+                    <div className={`p-3.5 sm:p-4 rounded-2xl border space-y-3 ${
+                      isLight ? 'bg-white border-slate-200' : 'bg-slate-900/70 border-slate-800'
+                    }`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-black">Termômetro de Carga Atual</span>
+                        <span className={`text-[11px] font-bold ${muted}`}>{thermometerInfo.desc}</span>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {[
+                          {
+                            key: 'rested' as const,
+                            label: 'Descansado',
+                            hint: 'Pronto p/ prova',
+                            activeClass: isLight
+                              ? 'bg-sky-50 border-sky-400 text-sky-900 ring-1 ring-sky-400/40'
+                              : 'bg-sky-500/15 border-sky-400 text-sky-200 ring-1 ring-sky-400/30',
+                            dotClass: 'bg-sky-500',
+                          },
+                          {
+                            key: 'balanced' as const,
+                            label: 'Equilibrado',
+                            hint: 'Ritmo estável',
+                            activeClass: isLight
+                              ? 'bg-teal-50 border-teal-400 text-teal-900 ring-1 ring-teal-400/40'
+                              : 'bg-teal-500/15 border-teal-400 text-teal-200 ring-1 ring-teal-400/30',
+                            dotClass: 'bg-teal-500',
+                          },
+                          {
+                            key: 'productive' as const,
+                            label: 'Zona Produtiva',
+                            hint: 'Evoluindo bem',
+                            activeClass: isLight
+                              ? 'bg-emerald-50 border-emerald-500 text-emerald-900 ring-1 ring-emerald-500/40'
+                              : 'bg-emerald-500/15 border-emerald-400 text-emerald-200 ring-1 ring-emerald-400/30',
+                            dotClass: 'bg-emerald-500',
+                          },
+                          {
+                            key: 'overloaded' as const,
+                            label: 'Carga Alta',
+                            hint: 'Atenção / recuperar',
+                            activeClass: isLight
+                              ? 'bg-rose-50 border-rose-400 text-rose-900 ring-1 ring-rose-400/40'
+                              : 'bg-rose-500/15 border-rose-400 text-rose-200 ring-1 ring-rose-400/30',
+                            dotClass: 'bg-rose-500',
+                          },
+                        ].map((stage) => {
+                          const isActive = thermometerInfo.key === stage.key;
+                          return (
+                            <div
+                              key={stage.key}
+                              className={`p-2.5 rounded-xl border transition-all ${
+                                isActive
+                                  ? stage.activeClass
+                                  : isLight
+                                  ? 'bg-slate-50 border-slate-200/80 text-slate-400 opacity-70'
+                                  : 'bg-slate-950/50 border-slate-800 text-slate-500 opacity-70'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="flex items-center gap-1.5 text-[11px] font-black">
+                                  <span className={`w-2 h-2 rounded-full ${isActive ? stage.dotClass : 'bg-slate-400/50'}`} />
+                                  {stage.label}
+                                </span>
+                                {isActive && (
+                                  <span className="text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/10">
+                                    Atual
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-[10px] font-semibold mt-1">{stage.hint}</p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}

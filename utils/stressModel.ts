@@ -155,3 +155,83 @@ export function calculateATL_CTL_TSB(
   }
   return timeline;
 }
+
+export interface SimplifiedLoadPoint extends DailyStressMetrics {
+  safeRange: [number, number];
+  loadStatus: 'building' | 'recovery' | 'optimal' | 'overload';
+}
+
+export type LoadThermometerKey = 'rested' | 'balanced' | 'productive' | 'overloaded';
+
+export interface LoadThermometerInfo {
+  key: LoadThermometerKey;
+  title: string;
+  shortLabel: string;
+  desc: string;
+}
+
+export function getLoadThermometerInfo(tsb: number): LoadThermometerInfo {
+  if (tsb > 10) {
+    return {
+      key: 'rested',
+      title: 'Descansado / Polimento',
+      shortLabel: 'Descansado',
+      desc: 'Corpo leve e recuperado — ótimo momento para prova ou treino intenso.',
+    };
+  }
+  if (tsb >= -10) {
+    return {
+      key: 'balanced',
+      title: 'Equilibrado',
+      shortLabel: 'Equilibrado',
+      desc: 'Bom balanço entre esforço recente e recuperação para manter a consistência.',
+    };
+  }
+  if (tsb >= -30) {
+    return {
+      key: 'productive',
+      title: 'Zona Produtiva',
+      shortLabel: 'Produtivo',
+      desc: 'Carga ideal de estímulo para ganhar condicionamento sem exageros.',
+    };
+  }
+  return {
+    key: 'overloaded',
+    title: 'Carga Alta (Atenção)',
+    shortLabel: 'Carga Alta',
+    desc: 'Esforço acumulado elevado — vale priorizar sono e treinos leves.',
+  };
+}
+
+export function buildSimplifiedLoadTimeline(
+  timeline: DailyStressMetrics[],
+  today: string = getLocalDateString(getAppNow())
+): SimplifiedLoadPoint[] {
+  if (!timeline.length) return [];
+  const upToToday = timeline.filter((d) => d.date <= today);
+  const source = upToToday.length > 0 ? upToToday : timeline;
+
+  return source.map((d) => {
+    const ctl = Math.max(0, Math.round(d.ctl * 10) / 10);
+    const atl = Math.max(0, Math.round(d.atl * 10) / 10);
+    const low = Math.round(ctl * 0.8 * 10) / 10;
+    const high = Math.round(ctl * 1.3 * 10) / 10;
+    let loadStatus: SimplifiedLoadPoint['loadStatus'] = 'optimal';
+    if (ctl < 10) {
+      loadStatus = 'building';
+    } else {
+      const ratio = atl / ctl;
+      if (ratio > 1.3) loadStatus = 'overload';
+      else if (ratio < 0.8) loadStatus = 'recovery';
+      else loadStatus = 'optimal';
+    }
+
+    return {
+      ...d,
+      ctl,
+      atl,
+      safeRange: [low, high],
+      loadStatus,
+    };
+  });
+}

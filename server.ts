@@ -32,20 +32,30 @@ async function startServer() {
   });
 
   // Vite middleware for development
+  let viteInstance: Awaited<ReturnType<typeof createViteServer>> | null = null;
+
   if (process.env.NODE_ENV !== "production") {
     console.log("[Server] Mode: Development (using Vite middleware)");
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
+    const vitePromise = createViteServer({
+      server: { middlewareMode: true, hmr: false },
       appType: "spa",
     });
-    app.use(vite.middlewares);
-    
-    // Add a catch-all for troubleshooting dev image 404s
-    app.use((req, res, next) => {
-      if (req.url.endsWith('.png')) {
-        console.warn(`[Dev] PNG request not caught by Vite: ${req.url}`);
+
+    vitePromise
+      .then((vite) => {
+        viteInstance = vite;
+      })
+      .catch((err) => {
+        console.error("[Server] Vite initialization error:", err);
+      });
+
+    app.use(async (req, res, next) => {
+      try {
+        const vite = viteInstance || (await vitePromise);
+        vite.middlewares(req, res, next);
+      } catch (err) {
+        next(err);
       }
-      next();
     });
   } else {
     // Serve static files in production
@@ -99,9 +109,23 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
+  const httpServer = app.listen(PORT, "0.0.0.0", () => {
     console.log(`Server running on http://localhost:${PORT}`);
   });
+
+  const shutdown = async () => {
+    try {
+      if (viteInstance) {
+        await viteInstance.close();
+      }
+    } catch {
+      // Ignore close errors during shutdown
+    }
+    httpServer.close(() => process.exit(0));
+  };
+
+  process.once("SIGTERM", shutdown);
+  process.once("SIGINT", shutdown);
 }
 
 startServer();

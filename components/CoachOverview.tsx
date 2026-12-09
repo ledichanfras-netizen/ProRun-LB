@@ -464,8 +464,16 @@ export function CoachOverview({
                       Humor: {row.current.moodScore ?? '—'}/10
                       {row.current.sleepHours != null ? ` · Sono: ${row.current.sleepHours} h` : ''}
                     </p>
-                    {row.current.sorenessLocation && (
-                      <p className="break-words">Local: {row.current.sorenessLocation}</p>
+                    {(row.current.sorenessType || (row.current.sorenessLocation && row.current.sorenessLocation !== 'none')) && (
+                      <p className="break-words">
+                        {row.current.sorenessScore > 0 && row.current.sorenessType && (
+                          <span className={row.current.sorenessType === 'symptom' ? 'font-bold text-rose-500' : 'font-bold text-amber-500'}>
+                            {row.current.sorenessType === 'symptom' ? 'Dor Sintoma / Alerta' : 'DOMS'}
+                          </span>
+                        )}
+                        {row.current.sorenessScore > 0 && row.current.sorenessType && row.current.sorenessLocation && row.current.sorenessLocation !== 'none' ? ' · ' : ''}
+                        {row.current.sorenessLocation && row.current.sorenessLocation !== 'none' ? `Local: ${row.current.sorenessLocation}` : ''}
+                      </p>
                     )}
                     {row.current.notes && (
                       <p className="whitespace-pre-wrap break-words">{row.current.notes}</p>

@@ -6,6 +6,7 @@ import { activityDistance, getTrainingActivities, weekStart } from '../utils/tra
 import { getTodayDateString } from '../utils/time';
 import { MenstrualReadinessSummary } from '../components/MenstrualReadiness';
 import { selectPortalSchedule } from '../utils/portalSchedule';
+import { formatPainTypeLabel } from '../utils/painBodyMap';
 import {
   computeConsistencyGoals,
   computeRunnerPassportStats,
@@ -919,17 +920,29 @@ export default function Dashboard() {
 
             <div className={`p-3.5 rounded-2xl border ${subtleCard}`}>
               <span className={`text-[11px] font-bold flex items-center gap-1 ${muted}`}>
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-500" /> Dor Muscular
+                <AlertTriangle className={`w-3.5 h-3.5 ${activeAthlete.lastReadiness.sorenessType === 'symptom' && activeAthlete.lastReadiness.sorenessScore > 0 ? 'text-rose-500' : 'text-amber-500'}`} />
+                {activeAthlete.lastReadiness.sorenessScore > 0 && activeAthlete.lastReadiness.sorenessType
+                  ? formatPainTypeLabel(activeAthlete.lastReadiness.sorenessType, 'short')
+                  : 'Dor Muscular'}
               </span>
               <p className="text-lg font-black tabular-nums mt-1">
                 {activeAthlete.lastReadiness.sorenessScore}/10
               </p>
-              <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 truncate block">
+              <span
+                className={`text-[11px] font-semibold truncate block ${
+                  activeAthlete.lastReadiness.sorenessType === 'symptom' && activeAthlete.lastReadiness.sorenessScore > 0
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}
+                title={activeAthlete.lastReadiness.sorenessLocation && activeAthlete.lastReadiness.sorenessLocation !== 'none' ? activeAthlete.lastReadiness.sorenessLocation : undefined}
+              >
                 {activeAthlete.lastReadiness.sorenessLocation &&
                 activeAthlete.lastReadiness.sorenessLocation !== 'none'
                   ? activeAthlete.lastReadiness.sorenessLocation
                   : activeAthlete.lastReadiness.sorenessScore > 3
                   ? 'Desconforto geral'
+                  : activeAthlete.lastReadiness.sorenessScore > 0
+                  ? 'Desconforto leve'
                   : 'Sem dores'}
               </span>
             </div>

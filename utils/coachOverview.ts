@@ -35,7 +35,20 @@ export function buildCoachOverview(athlete: Athlete, plan: AthletePlan | undefin
   if (current) {
     if(score !== null && score<50) reasons.push({text:`Prontidão ${score}/100`,date:today,urgent:false});
     if(score !== null && baseline !== null && baseline-score>=15) reasons.push({text:`Queda de ${Math.round(baseline-score)} pontos frente às respostas dos últimos 7 dias`,date:today,urgent:false});
-    if(current.sorenessScore>=4) reasons.push({text:`Desconforto ${current.sorenessScore}/10${current.sorenessLocation && current.sorenessLocation !== 'none' ? ` · ${current.sorenessLocation}` : ''}`,date:today,urgent:current.sorenessScore>=8});
+    const painLocation = current.sorenessLocation && current.sorenessLocation !== 'none' ? ` · ${current.sorenessLocation}` : '';
+    if (current.sorenessScore > 0 && current.sorenessType === 'symptom') {
+      reasons.push({
+        text: `Dor Sintoma / Alerta ${current.sorenessScore}/10${painLocation}`,
+        date: today,
+        urgent: current.sorenessScore >= 6,
+      });
+    } else if (current.sorenessScore >= 4) {
+      reasons.push({
+        text: `${current.sorenessType === 'doms' ? 'DOMS / Desconforto' : 'Desconforto'} ${current.sorenessScore}/10${painLocation}`,
+        date: today,
+        urgent: current.sorenessScore >= 8,
+      });
+    }
     if(current.sleepScore<=3) reasons.push({text:`Sono ${current.sleepScore}/10`,date:today,urgent:false});
     if(current.stressScore>=7) reasons.push({text:`Estresse ${current.stressScore}/10`,date:today,urgent:false});
     if(athlete.gender==='female' && current.menstrualPhase!=='prefer-not' && current.menstrualSymptoms?.some(s=>s!=='Nenhum')) reasons.push({text:`Sintomas do ciclo relatados${current.menstrualIntensity ? ` · ${current.menstrualIntensity==='severe'?'intensos':current.menstrualIntensity==='moderate'?'moderados':'leves'}`:''}`,date:today,urgent:false});

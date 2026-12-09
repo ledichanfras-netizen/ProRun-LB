@@ -8,6 +8,14 @@ import { activityDistance, freeRunsInWeek, getActivityWeeks, getTrainingActiviti
 import {MenstrualReadinessFields,MenstrualReadinessSummary} from '../components/MenstrualReadiness';
 import {normalizeMenstrualReadiness,type MenstrualReadiness,type MenstrualPhase} from '../utils/menstrualReadiness';
 import { computeConsistencyGoals } from '../utils/athleteInsights';
+import { ReadinessPainSelector } from '../components/ReadinessPainSelector';
+import {
+  formatPainSummary,
+  formatPainTypeLabel,
+  parseLegacySorenessLocation,
+  type PainRegionId,
+  type PainType,
+} from '../utils/painBodyMap';
 
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
@@ -311,7 +319,9 @@ const AthletePortal: React.FC = () => {
   const [portalSleep, setPortalSleep] = useState<number>(8); // Qualidade do Sono (0 a 10)
   const [portalStress, setPortalStress] = useState<number>(2); // Estresse Mental (0 a 10)
   const [portalSoreness, setPortalSoreness] = useState<number>(2); // Dor Muscular (0 a 10)
-  const [portalSorenessLocation, setPortalSorenessLocation] = useState<string>('none'); // Localização da dor
+  const [portalSorenessType, setPortalSorenessType] = useState<PainType>('doms'); // DOMS vs Sintoma / Alerta
+  const [portalSorenessRegions, setPortalSorenessRegions] = useState<PainRegionId[]>([]);
+  const [portalSorenessLocation, setPortalSorenessLocation] = useState<string>('none'); // Localização legada/texto da dor
   const [portalHydration, setPortalHydration] = useState<number>(8); // Nível de Hidratação (0 a 10)
   const [portalRestingHR, setPortalRestingHR] = useState<string>(''); // FC Repouso matinal (bpm)
   const [portalMood, setPortalMood] = useState<number>(8); // Humor para Treino (0 a 10)
@@ -467,7 +477,10 @@ const AthletePortal: React.FC = () => {
       setPortalSleep(existing.sleepScore !== undefined ? existing.sleepScore : 8);
       setPortalStress(existing.stressScore !== undefined ? existing.stressScore : 2);
       setPortalSoreness(existing.sorenessScore !== undefined ? existing.sorenessScore : 2);
-      setPortalSorenessLocation(existing.sorenessLocation || 'none');
+      setPortalSorenessType(existing.sorenessType === 'symptom' ? 'symptom' : 'doms');
+      const parsedRegions = parseLegacySorenessLocation(existing.sorenessLocation, existing.sorenessRegions);
+      setPortalSorenessRegions(parsedRegions);
+      setPortalSorenessLocation(parsedRegions.length === 0 && existing.sorenessLocation ? existing.sorenessLocation : 'none');
       setPortalHydration(existing.hydrationScore !== undefined ? existing.hydrationScore : 8);
       setPortalRestingHR(existing.restingHeartRate ? String(existing.restingHeartRate) : '');
       setPortalMood(existing.moodScore !== undefined ? existing.moodScore : 8);
@@ -483,7 +496,10 @@ const AthletePortal: React.FC = () => {
       setPortalSleep(lastR?.sleepScore !== undefined ? lastR.sleepScore : 8);
       setPortalStress(lastR?.stressScore !== undefined ? lastR.stressScore : 2);
       setPortalSoreness(lastR?.sorenessScore !== undefined ? lastR.sorenessScore : 2);
-      setPortalSorenessLocation(lastR?.sorenessLocation || 'none');
+      setPortalSorenessType(lastR?.sorenessType === 'symptom' ? 'symptom' : 'doms');
+      const parsedLastRegions = parseLegacySorenessLocation(lastR?.sorenessLocation, lastR?.sorenessRegions);
+      setPortalSorenessRegions(parsedLastRegions);
+      setPortalSorenessLocation(parsedLastRegions.length === 0 && lastR?.sorenessLocation ? lastR.sorenessLocation : 'none');
       setPortalHydration(lastR?.hydrationScore !== undefined ? lastR.hydrationScore : 8);
       setPortalRestingHR(lastR?.restingHeartRate ? String(lastR.restingHeartRate) : '');
       setPortalMood(lastR?.moodScore !== undefined ? lastR.moodScore : 8);
@@ -526,7 +542,9 @@ const AthletePortal: React.FC = () => {
         sleepScore: portalSleep,
         stressScore: portalStress,
         sorenessScore: portalSoreness,
-        sorenessLocation: portalSorenessLocation !== 'none' ? portalSorenessLocation : undefined,
+        sorenessType: portalSoreness > 0 ? portalSorenessType : undefined,
+        sorenessRegions: portalSoreness > 0 && portalSorenessRegions.length > 0 ? portalSorenessRegions : undefined,
+        sorenessLocation: portalSoreness > 0 ? (formatPainSummary(portalSorenessRegions, portalSorenessLocation) || undefined) : undefined,
         hydrationScore: portalHydration,
         restingHeartRate: validRestingHR,
         moodScore: portalMood,
@@ -1681,7 +1699,11 @@ const AthletePortal: React.FC = () => {
                           setPortalSleep(preset.sleep);
                           setPortalStress(preset.stress);
                           setPortalSoreness(preset.soreness);
-                          if (preset.soreness <= 1) setPortalSorenessLocation('none');
+                          if (preset.soreness <= 1) {
+                            setPortalSorenessLocation('none');
+                            setPortalSorenessRegions([]);
+                            setPortalSorenessType('doms');
+                          }
                           setPortalMood(preset.mood);
                           setPortalHydration(preset.hydration);
                         }}
@@ -1979,37 +2001,20 @@ const AthletePortal: React.FC = () => {
 
                     {/* Mapeamento Anatômico de Dor (quando houver dor relatada > 0) */}
                     {portalSoreness > 0 && (
-                      <div className={`p-3 rounded-xl border space-y-1.5 ${
-                        isLight ? 'bg-amber-50/80 border-amber-200' : 'bg-slate-900/90 border-amber-500/20'
-                      }`}>
-                        <label className={`text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 ${
-                          isLight ? 'text-amber-800' : 'text-amber-400'
-                        }`}>
-                          📍 Região Anatômica do Incômodo / Dor
-                        </label>
-                        <select
-                          value={portalSorenessLocation}
-                          onChange={(e) => setPortalSorenessLocation(e.target.value)}
-                          aria-label="Região Anatômica do Incômodo ou Dor"
-                          className={`w-full p-2 rounded-lg text-xs font-bold border ${
-                            isLight 
-                              ? 'bg-white border-slate-300 text-slate-800' 
-                              : 'bg-slate-950 border-white/10 text-slate-200'
-                          }`}
-                        >
-                          <option value="none">Selecione o local principal da dor...</option>
-                          <option value="Panturrilhas / Sóleo">Panturrilhas / Sóleo (Gêmeos)</option>
-                          <option value="Canelas / Periostite Tibial">Canelas / Periostite Tibial</option>
-                          <option value="Tendão de Aquiles">Tendão de Aquiles / Calcâneo</option>
-                          <option value="Joelhos / Tendão Patelar">Joelhos / Tendão Patelar / TFL</option>
-                          <option value="Pés / Fascite Plantar">Pés / Fascite Plantar / Dedos</option>
-                          <option value="Quadríceps / Coxa Anterior">Quadríceps / Coxa Anterior</option>
-                          <option value="Posterior de Coxa / Isquiotibiais">Posterior de Coxa / Isquiotibiais</option>
-                          <option value="Glúteos / Piriforme / Quadril">Glúteos / Piriforme / Quadril</option>
-                          <option value="Lombar / Coluna">Lombar / Coluna Baixa</option>
-                          <option value="Geral / Fadiga de Perna Toda">Geral / Peso nas Pernas Todas</option>
-                        </select>
-                      </div>
+                      <ReadinessPainSelector
+                        isLight={isLight}
+                        painType={portalSorenessType}
+                        onPainTypeChange={setPortalSorenessType}
+                        selectedRegions={portalSorenessRegions}
+                        onSelectedRegionsChange={(nextRegions) => {
+                          setPortalSorenessRegions(nextRegions);
+                          if (nextRegions.length > 0 && portalSorenessLocation !== 'none') {
+                            setPortalSorenessLocation('none');
+                          }
+                        }}
+                        legacyTextFallback={portalSorenessLocation}
+                        onClearLegacyFallback={() => setPortalSorenessLocation('none')}
+                      />
                     )}
 
                     <div className={`flex justify-between text-[9px] font-bold px-1 ${isLight ? 'text-slate-500' : 'text-slate-400'}`}>
@@ -2347,7 +2352,7 @@ const AthletePortal: React.FC = () => {
                                     <div>
                                       <p className="text-xs font-black text-white italic">{dateStr}</p>
                                       <p className="text-[9px] text-slate-400 font-medium">
-                                        Sono: {entry.sleepHours !== undefined ? `${entry.sleepHours}h` : 'N/A'}{entry.bedTime && entry.wakeTime ? ` (${entry.bedTime}➔${entry.wakeTime})` : ''} • Qualidade: {entry.sleepScore ?? 'N/A'}/10 • Dor: {entry.sorenessScore ?? 'N/A'}/10 • Estresse: {entry.stressScore ?? 'N/A'}/10 • Humor: {entry.moodScore ?? 'N/A'}/10
+                                        Sono: {entry.sleepHours !== undefined ? `${entry.sleepHours}h` : 'N/A'}{entry.bedTime && entry.wakeTime ? ` (${entry.bedTime}➔${entry.wakeTime})` : ''} • Qualidade: {entry.sleepScore ?? 'N/A'}/10 • Dor: {entry.sorenessScore ?? 'N/A'}/10{entry.sorenessScore > 0 && entry.sorenessType ? ` (${formatPainTypeLabel(entry.sorenessType, 'short')})` : ''}{entry.sorenessLocation && entry.sorenessLocation !== 'none' ? ` [${entry.sorenessLocation}]` : ''} • Estresse: {entry.stressScore ?? 'N/A'}/10 • Humor: {entry.moodScore ?? 'N/A'}/10
                                       </p>
                                       {activeAthlete?.gender==='female'&&<MenstrualReadinessSummary value={entry}/>}
                                     </div>
@@ -3686,7 +3691,9 @@ const AthletePortal: React.FC = () => {
                     isLight ? 'text-rose-600' : 'text-rose-300'
                   }`}>
                     <Flame className="w-3.5 h-3.5" />
-                    Dor Muscular
+                    {currentSoreness && currentSoreness > 0 && todayEntry?.sorenessType
+                      ? formatPainTypeLabel(todayEntry.sorenessType, 'short')
+                      : 'Dor Muscular'}
                   </span>
                   <span className={`text-[10px] font-mono font-black ${isLight ? 'text-rose-600' : 'text-rose-300'}`}>
                     {currentSoreness !== null ? `${currentSoreness}/10` : '--'}
@@ -3694,14 +3701,18 @@ const AthletePortal: React.FC = () => {
                 </div>
                 
                 <div className="space-y-2">
-                  <div className="flex items-baseline justify-between">
+                  <div className="flex items-baseline justify-between gap-2">
                     <span className={`text-lg font-black font-mono leading-none ${isLight ? 'text-slate-800' : 'text-white'}`}>
                       {currentSoreness !== null 
                         ? (currentSoreness <= 2 ? 'Nenhuma' : currentSoreness <= 5 ? 'Leve' : 'Intensa')
                         : '--'}
                     </span>
-                    <span className={`text-[9px] font-bold uppercase ${isLight ? 'text-slate-500' : 'text-slate-300'}`}>
-                      Desconforto
+                    <span className={`text-[9px] font-bold uppercase truncate ${
+                      todayEntry?.sorenessType === 'symptom' && currentSoreness && currentSoreness > 0
+                        ? 'text-rose-500'
+                        : isLight ? 'text-slate-500' : 'text-slate-300'
+                    }`}>
+                      {todayEntry?.sorenessType === 'symptom' && currentSoreness && currentSoreness > 0 ? 'Sintoma / Alerta' : 'Desconforto'}
                     </span>
                   </div>
 
@@ -3714,8 +3725,13 @@ const AthletePortal: React.FC = () => {
                     />
                   </div>
 
-                  <p className={`text-[9.5px] font-medium leading-tight line-clamp-1 ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
-                    {currentSoreness !== null 
+                  <p
+                    className={`text-[9.5px] font-medium leading-tight line-clamp-1 ${isLight ? 'text-slate-600' : 'text-slate-300'}`}
+                    title={todayEntry?.sorenessLocation && todayEntry.sorenessLocation !== 'none' ? todayEntry.sorenessLocation : undefined}
+                  >
+                    {todayEntry?.sorenessLocation && todayEntry.sorenessLocation !== 'none' && currentSoreness && currentSoreness > 0
+                      ? todayEntry.sorenessLocation
+                      : currentSoreness !== null 
                       ? (currentSoreness <= 2 ? 'Músculos livres de dor' : currentSoreness <= 5 ? 'Dor pós-treino tolerável' : 'Dor aguda / requer atenção')
                       : 'Não avaliado hoje'}
                   </p>

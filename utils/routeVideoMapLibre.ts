@@ -346,11 +346,16 @@ export async function createMapLibreVideoEngine(options: {
       ? shareMapMetrics(route.points, distanceKm, kmSplits).markers
       : [];
 
-    // Compute overview camera once
+    const isPortraitStory = height > width * 1.3;
     let baseOverviewCenter: [number, number] = initialCenter;
     let baseOverviewZoom = 14;
     if (bounds) {
-      const cam = activeMap.cameraForBounds(bounds, { padding: 52, maxZoom: 17 });
+      const cam = activeMap.cameraForBounds(bounds, {
+        padding: isPortraitStory
+          ? { top: 200, bottom: 340, left: 52, right: 52 }
+          : 52,
+        maxZoom: 17,
+      });
       if (cam?.center) {
         const c = maplibregl.LngLat.convert(cam.center);
         baseOverviewCenter = [c.lng, c.lat];
@@ -407,8 +412,8 @@ export async function createMapLibreVideoEngine(options: {
           18.2
         );
 
-        // Place target slightly ahead of runner so runner sits in lower third and 3D horizon opens ahead
-        const leadMeters = effectiveDist * (0.58 - frame.panY * 0.9);
+        // Place target slightly ahead of runner so runner sits clearly above bottom transparent HUD
+        const leadMeters = effectiveDist * ((isPortraitStory ? 0.36 : 0.58) - frame.panY * 0.9);
         const lateralMeters = -frame.panX * effectiveDist * 1.4;
         const northOffset =
           Math.cos(headingRad) * leadMeters - Math.sin(headingRad) * lateralMeters;
@@ -493,13 +498,15 @@ export async function createMapLibreVideoEngine(options: {
           const marker = kmMarkers[i];
           if (marker.km > distanceKm * progress + 1e-6) continue;
           const pt = activeMap.project([marker.point[1], marker.point[0]]);
+          const minY = isPortraitStory ? 170 : 20;
+          const maxY = isPortraitStory ? height - 340 : height - 15;
           if (
             !Number.isFinite(pt.x) ||
             !Number.isFinite(pt.y) ||
             pt.x < 10 ||
             pt.x > width - 10 ||
-            pt.y < 20 ||
-            pt.y > height - 15
+            pt.y < minY ||
+            pt.y > maxY
           ) {
             continue;
           }
@@ -516,7 +523,7 @@ export async function createMapLibreVideoEngine(options: {
           ctx.font = '800 14px Arial, sans-serif';
           const labelW = ctx.measureText(label).width + 16;
           const x = clamp(pt.x - labelW / 2, 4, width - labelW - 4);
-          const y = clamp(pt.y - 31, 4, height - 28);
+          const y = clamp(pt.y - 31, isPortraitStory ? 150 : 4, (isPortraitStory ? height - 350 : height) - 28);
           ctx.fillStyle = 'rgba(2,6,23,0.9)';
           ctx.fillRect(x, y, labelW, 24);
           ctx.fillStyle = '#ffffff';

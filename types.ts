@@ -110,6 +110,8 @@ export interface Athlete {
     pse?: number;
     stressScore: number;
     sorenessScore: number;
+    sorenessType?: 'doms' | 'symptom';
+    sorenessRegions?: string[];
     sorenessLocation?: string;
     hydrationScore?: number;
     restingHeartRate?: number;
@@ -133,6 +135,8 @@ export interface Athlete {
     pse?: number;
     stressScore: number;
     sorenessScore: number;
+    sorenessType?: 'doms' | 'symptom';
+    sorenessRegions?: string[];
     sorenessLocation?: string;
     hydrationScore?: number;
     restingHeartRate?: number;

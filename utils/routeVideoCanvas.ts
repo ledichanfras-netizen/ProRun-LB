@@ -38,9 +38,24 @@ function fittedText(ctx:CanvasRenderingContext2D,text:string,x:number,y:number,w
 const timeText=(seconds:number)=>{if(!Number.isFinite(seconds)||seconds<=0)return '—';const s=Math.round(seconds),h=Math.floor(s/3600),m=Math.floor(s%3600/60);return `${h?h+':':''}${h?String(m).padStart(2,'0'):m}:${String(s%60).padStart(2,'0')}`;};
 const dateText=(date?:string)=>{if(!date)return '';const match=date.match(/^(\d{4})-(\d{2})-(\d{2})/);return match?`${match[3]}/${match[2]}/${match[1]}`:date.slice(0,30);};
 
+function roundedRectPath(ctx:CanvasRenderingContext2D,x:number,y:number,w:number,h:number,r:number){
+ const radius=Math.min(r,w/2,h/2);
+ ctx.beginPath();
+ ctx.moveTo(x+radius,y);
+ ctx.lineTo(x+w-radius,y);
+ ctx.quadraticCurveTo(x+w,y,x+w,y+radius);
+ ctx.lineTo(x+w,y+h-radius);
+ ctx.quadraticCurveTo(x+w,y+h,x+w-radius,y+h);
+ ctx.lineTo(x+radius,y+h);
+ ctx.quadraticCurveTo(x,y+h,x,y+h-radius);
+ ctx.lineTo(x,y+radius);
+ ctx.quadraticCurveTo(x,y,x+radius,y);
+ ctx.closePath();
+}
+
 /** Load map assets once, then draw only locally. No video upload or database calls. */
 export async function createRouteVideoScene(input:RouteVideoSceneInput,signal?:AbortSignal):Promise<RouteVideoScene> {
- const route=prepareVideoRoute(input.points),width=656,height=650,mapX=32,mapY=300;
+ const route=prepareVideoRoute(input.points),width=ROUTE_VIDEO_WIDTH,height=ROUTE_VIDEO_HEIGHT,mapX=0,mapY=0;
  if(signal?.aborted)throw abortError();
  const warnings:string[]=[];
  const color=input.routeColor||'#10b981';
@@ -62,14 +77,14 @@ export async function createRouteVideoScene(input:RouteVideoSceneInput,signal?:A
 
  if(signal?.aborted){mapLibre?.dispose();throw abortError();}
 
- const layout=generateMapTileLayout(route.points,width,height,mapLibre?'transparent':input.mapMode,48);
+ const layout=generateMapTileLayout(route.points,width,height,mapLibre?'transparent':input.mapMode,120);
  const [loaded,follow]=mapLibre
   ? [[],null]
   : await Promise.all([
      Promise.all(layout.tiles.map(async tile=>{
       try{return {tile,image:await loadImage(tile.url,signal)};}catch(error){if(signal?.aborted)throw error;if(tile.fallbackUrl){try{return {tile,image:await loadImage(tile.fallbackUrl,signal)};}catch{if(signal?.aborted)throw abortError();}}return null;}
      })),
-     input.follow?createFollowRenderer(route.points,input.mapMode,color,loadImage,signal,input):Promise.resolve(null),
+     input.follow?createFollowRenderer(route.points,input.mapMode,color,loadImage,signal,input,width,height):Promise.resolve(null),
     ]);
  if(signal?.aborted){mapLibre?.dispose();follow?.dispose();throw abortError();}
 
@@ -77,13 +92,14 @@ export async function createRouteVideoScene(input:RouteVideoSceneInput,signal?:A
  if(!mapLibre&&layout.tiles.length&&!completeMap)warnings.push('O mapa não carregou por completo. O vídeo usará o percurso GPS em fundo limpo.');
  const base=document.createElement('canvas');base.width=width;base.height=height;
  const baseCtx=base.getContext('2d');if(!baseCtx){mapLibre?.dispose();follow?.dispose();throw new Error('Seu navegador não conseguiu preparar o vídeo.');}
- baseCtx.fillStyle='#0b2627';baseCtx.fillRect(0,0,width,height);
- if(completeMap){for(const item of loaded)if(item)baseCtx.drawImage(item.image,item.tile.x,item.tile.y,item.tile.width,item.tile.height);baseCtx.fillStyle=input.mapMode==='satellite'?'rgba(2,6,23,.24)':'rgba(2,6,23,.12)';baseCtx.fillRect(0,0,width,height);}
+ baseCtx.fillStyle='#061b20';baseCtx.fillRect(0,0,width,height);
+ if(completeMap){for(const item of loaded)if(item)baseCtx.drawImage(item.image,item.tile.x,item.tile.y,item.tile.width,item.tile.height);baseCtx.fillStyle=input.mapMode==='satellite'?'rgba(2,6,23,.18)':'rgba(2,6,23,.1)';baseCtx.fillRect(0,0,width,height);}
  else if(!mapLibre){baseCtx.strokeStyle='rgba(52,211,153,.09)';baseCtx.lineWidth=1;for(let x=0;x<width;x+=48){baseCtx.beginPath();baseCtx.moveTo(x,0);baseCtx.lineTo(x,height);baseCtx.stroke();}for(let y=0;y<height;y+=48){baseCtx.beginPath();baseCtx.moveTo(0,y);baseCtx.lineTo(width,y);baseCtx.stroke();}}
  // Validate origin cleanliness before a recording is started.
  try{baseCtx.getImageData(0,0,1,1);}catch{base.width=0;mapLibre?.dispose();follow?.dispose();throw new Error('Este fundo de mapa não permite exportação. Selecione o traçado em fundo limpo.');}
  let logo:HTMLImageElement|null=null;
- if(input.showLogo!==false&&input.logoUrl){try{logo=await loadImage(input.logoUrl,signal);}catch(error){if(signal?.aborted){mapLibre?.dispose();follow?.dispose();throw error;}warnings.push('A logo não carregou; a identificação ProRun LB será mantida em texto.');}}
+ const logoSrc=input.logoUrl||'/logo.png?v=11';
+ if(input.showLogo!==false&&logoSrc){try{logo=await loadImage(logoSrc,signal);}catch(error){if(signal?.aborted){mapLibre?.dispose();follow?.dispose();throw error;}warnings.push('A logo não carregou; a identificação ProRun LB será mantida em texto.');}}
  if(follow)warnings.push(...follow.warnings);
  if(mapLibre)warnings.push(...mapLibre.warnings);
  const projected=route.points.map(point=>projectShareMapPoint(layout,point));
@@ -106,13 +122,8 @@ export async function createRouteVideoScene(input:RouteVideoSceneInput,signal?:A
   if(canvas.width!==ROUTE_VIDEO_WIDTH)canvas.width=ROUTE_VIDEO_WIDTH;if(canvas.height!==ROUTE_VIDEO_HEIGHT)canvas.height=ROUTE_VIDEO_HEIGHT;
   const progress=clamp(rawProgress,0,1),position=videoRoutePosition(route,progress),head=projectShareMapPoint(layout,position.point);
   ctx.fillStyle='#03151a';ctx.fillRect(0,0,canvas.width,canvas.height);
-  const bg=ctx.createLinearGradient(0,0,720,1280);bg.addColorStop(0,'rgba(6,78,59,.5)');bg.addColorStop(1,'rgba(2,6,23,.9)');ctx.fillStyle=bg;ctx.fillRect(0,0,720,1280);
-  ctx.textAlign='left';ctx.fillStyle='#34d399';ctx.font='900 36px Arial, sans-serif';ctx.fillText('PRORUN LB',logo?116:32,79);
-  if(logo)ctx.drawImage(logo,32,30,68,68);
-  ctx.fillStyle='#f8fafc';fittedText(ctx,input.athleteName||'Treino de corrida',32,143,650,30);
-  ctx.fillStyle='#a7c8bf';ctx.font='20px Arial, sans-serif';ctx.fillText(dateText(input.date),32,178);
-  ctx.fillStyle='#f8fafc';fittedText(ctx,input.title||'TREINO CONCLUÍDO',32,243,656,39,22);
-  ctx.fillStyle='#34d399';ctx.font='800 16px Arial, sans-serif';ctx.fillText(progress>=1?'PERCURSO CONCLUÍDO':'SEU PERCURSO',32,278);
+
+  // 1. Mapa em Tela Cheia 9:16 (Story)
   if(mapLibre){
    mapLibre.drawPanel(panelCtx,progress,view,framing,followSettings);
    ctx.drawImage(panel,mapX,mapY);
@@ -131,10 +142,11 @@ export async function createRouteVideoScene(input:RouteVideoSceneInput,signal?:A
   if(view==='immersive')drawPerspectivePlane(output,plane,camera,surface);else output.drawImage(plane,0,0);
   if(input.showKm){const labelStep=Math.max(1,Math.ceil(km.length/7));for(let i=0;i<km.length;i++){
    if(!isOnPlane(km[i]))continue;const marker={...km[i],...pointOnScreen(km[i])};if(marker.km>input.distanceKm*progress+1e-6)continue;
-   output.beginPath();output.arc(marker.x,marker.y,4,0,Math.PI*2);output.fillStyle='#fff';output.fill();
+   if(marker.y<170||marker.y>height-340)continue;
+   output.beginPath();output.arc(marker.x,marker.y,4.5,0,Math.PI*2);output.fillStyle='#fff';output.fill();
    if(i%labelStep!==0&&i!==km.length-1)continue;
    const label=`${marker.km} km${input.showKmPace&&marker.pace?' · '+marker.pace+'/km':''}`;output.font='800 15px Arial, sans-serif';
-   const labelWidth=output.measureText(label).width+18,x=clamp(marker.x-labelWidth/2,4,width-labelWidth-4),y=clamp(marker.y-31,4,height-28);
+   const labelWidth=output.measureText(label).width+18,x=clamp(marker.x-labelWidth/2,8,width-labelWidth-8),y=clamp(marker.y-31,150,height-368);
    output.fillStyle='rgba(2,6,23,.9)';output.fillRect(x,y,labelWidth,25);output.fillStyle='#fff';output.fillText(label,x+9,y+18);
   }}
   const origin=pointOnScreen(projected[0]),cursor=pointOnScreen(head);
@@ -144,22 +156,131 @@ export async function createRouteVideoScene(input:RouteVideoSceneInput,signal?:A
   ctx.save();ctx.beginPath();ctx.rect(mapX,mapY,width,height);ctx.clip();
   ctx.translate(mapX+width/2+frame.panX*width,mapY+height/2+frame.panY*height);ctx.rotate((frame.rotation??0)*Math.PI/180);ctx.scale(frame.zoom,frame.zoom);ctx.drawImage(panel,-width/2,-height/2);ctx.restore();
   }
-  // Keep the latest check readable even after the follow camera passes its map pin.
-  const checkpoint=routeVideoKilometerCheck(km,input.distanceKm,progress);
-  if(checkpoint){
-   ctx.save();ctx.fillStyle='rgba(2,44,34,.96)';ctx.fillRect(48,852,624,80);
-   ctx.beginPath();ctx.arc(84,892,20,0,Math.PI*2);ctx.fillStyle='#10b981';ctx.fill();
-   ctx.beginPath();ctx.moveTo(75,892);ctx.lineTo(82,899);ctx.lineTo(94,884);ctx.strokeStyle='#fff';ctx.lineWidth=4;ctx.lineCap='round';ctx.lineJoin='round';ctx.stroke();
-   ctx.textAlign='left';ctx.fillStyle='#fff';ctx.font='900 25px Arial, sans-serif';
-   ctx.fillText(`KM ${checkpoint.km} CONCLUÍDO`,118,checkpoint.pace?885:901);
-   if(checkpoint.pace){ctx.fillStyle='#a7f3d0';ctx.font='700 21px Arial, sans-serif';ctx.fillText(`PACE DO KM · ${checkpoint.pace}/km`,118,915);}
+
+  // 2. Degradês transparentes suaves no topo e na base para leitura limpa sobre o mapa
+  const topScrim=ctx.createLinearGradient(0,0,0,220);
+  topScrim.addColorStop(0,'rgba(2,6,23,.76)');
+  topScrim.addColorStop(.55,'rgba(2,6,23,.34)');
+  topScrim.addColorStop(1,'rgba(2,6,23,0)');
+  ctx.fillStyle=topScrim;
+  ctx.fillRect(0,0,width,220);
+
+  const bottomScrim=ctx.createLinearGradient(0,820,0,height);
+  bottomScrim.addColorStop(0,'rgba(2,6,23,0)');
+  bottomScrim.addColorStop(.38,'rgba(2,6,23,.48)');
+  bottomScrim.addColorStop(.78,'rgba(2,6,23,.82)');
+  bottomScrim.addColorStop(1,'rgba(2,6,23,.92)');
+  ctx.fillStyle=bottomScrim;
+  ctx.fillRect(0,820,width,height-820);
+
+  // 3. Cabeçalho Transparente dentro do Mapa (Logo normal + Nome + Data + Status)
+  ctx.save();
+  ctx.shadowColor='rgba(0,0,0,.78)';
+  ctx.shadowBlur=10;
+  ctx.shadowOffsetY=2;
+  if(logo){
+   ctx.save();
+   roundedRectPath(ctx,34,40,60,60,13);
+   ctx.fillStyle='#000000';
+   ctx.fill();
+   ctx.clip();
+   ctx.drawImage(logo,34,40,60,60);
+   ctx.restore();
+   ctx.save();
+   ctx.shadowColor='transparent';
+   roundedRectPath(ctx,34,40,60,60,13);
+   ctx.strokeStyle='rgba(255,255,255,.26)';
+   ctx.lineWidth=1.5;
+   ctx.stroke();
    ctx.restore();
   }
-  const stats=[{value:Number.isFinite(input.distanceKm)&&input.distanceKm>0?input.distanceKm.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}):'—',label:'DISTÂNCIA · KM'},{value:input.avgPace&&input.avgPace!=='0:00'?input.avgPace.replace(/\s*\/km$/,''):'—',label:'PACE MÉDIO · /KM'},{value:timeText(input.durationSeconds),label:'TEMPO TOTAL'}];
-  stats.forEach((stat,i)=>{const x=32+i*226;ctx.fillStyle='#f8fafc';fittedText(ctx,stat.value,x,1046,210,i===0?52:44,22);ctx.fillStyle='#8db7aa';ctx.font='800 14px Arial, sans-serif';ctx.fillText(stat.label,x,1078);});
-  ctx.fillStyle='#10b981';ctx.fillRect(32,1134,656,3);ctx.fillStyle='#f8fafc';ctx.font='900 23px Arial, sans-serif';ctx.fillText('CADA TREINO CONTA.',32,1183);
-  ctx.fillStyle='#8db7aa';ctx.font='16px Arial, sans-serif';ctx.fillText('PRORUN LB · SEU TREINO EM MOVIMENTO',32,1218);
-  ctx.font='12px Arial, sans-serif';ctx.fillText(mapLibre?'Mapa 3D: OpenFreeMap · Esri · AWS Terrain':(completeMap||(view==='follow'&&follow?.hasMap))?'Mapa: Esri e colaboradores':'Percurso GPS registrado',32,1251);
+  const textX=logo?110:34;
+  ctx.textAlign='left';
+  ctx.fillStyle='#34d399';
+  ctx.font='900 22px Arial, sans-serif';
+  ctx.fillText('PRORUN LB',textX,62);
+  ctx.fillStyle='#ffffff';
+  fittedText(ctx,input.athleteName||'Treino de corrida',textX,93,395,27,18);
+  const formattedDate=dateText(input.date);
+  if(formattedDate){
+   ctx.fillStyle='rgba(226,232,240,.88)';
+   ctx.font='700 18px Arial, sans-serif';
+   ctx.fillText(formattedDate,34,128);
+  }
+
+  // Pílula translúcida discreta de status no canto superior direito
+  const badgeText=progress>=1?'CONCLUÍDO':'PERCURSO';
+  ctx.save();
+  ctx.shadowColor='transparent';
+  roundedRectPath(ctx,538,44,148,34,17);
+  ctx.fillStyle='rgba(2,6,23,.48)';
+  ctx.fill();
+  ctx.strokeStyle='rgba(52,211,153,.42)';
+  ctx.lineWidth=1.5;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(558,61,4.5,0,Math.PI*2);
+  ctx.fillStyle='#10b981';
+  ctx.fill();
+  ctx.fillStyle='#ecfdf5';
+  ctx.font='800 13px Arial, sans-serif';
+  ctx.fillText(badgeText,572,66);
+  ctx.restore();
+
+  // 4. Alerta translúcido flutuante por KM concluído
+  const checkpoint=routeVideoKilometerCheck(km,input.distanceKm,progress);
+  if(checkpoint){
+   ctx.save();
+   ctx.shadowColor='rgba(0,0,0,.45)';
+   ctx.shadowBlur=14;
+   roundedRectPath(ctx,34,864,652,74,18);
+   ctx.fillStyle='rgba(2,44,34,.72)';
+   ctx.fill();
+   ctx.shadowColor='transparent';
+   ctx.strokeStyle='rgba(52,211,153,.45)';
+   ctx.lineWidth=1.5;
+   ctx.stroke();
+   ctx.beginPath();ctx.arc(74,901,18,0,Math.PI*2);ctx.fillStyle='#10b981';ctx.fill();
+   ctx.beginPath();ctx.moveTo(66,901);ctx.lineTo(72,907);ctx.lineTo(83,894);ctx.strokeStyle='#fff';ctx.lineWidth=3.5;ctx.lineCap='round';ctx.lineJoin='round';ctx.stroke();
+   ctx.textAlign='left';ctx.fillStyle='#fff';ctx.font='900 23px Arial, sans-serif';
+   ctx.fillText(`KM ${checkpoint.km} CONCLUÍDO`,106,checkpoint.pace?895:909);
+   if(checkpoint.pace){ctx.fillStyle='#a7f3d0';ctx.font='700 19px Arial, sans-serif';ctx.fillText(`PACE DO KM · ${checkpoint.pace}/km`,106,922);}
+   ctx.restore();
+  }
+
+  // 5. Métricas Essenciais Transparentes na Base do Mapa
+  ctx.fillStyle='#ffffff';
+  fittedText(ctx,input.title||'TREINO CONCLUÍDO',34,992,652,35,20);
+  const stats=[
+   {value:Number.isFinite(input.distanceKm)&&input.distanceKm>0?input.distanceKm.toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2}):'—',label:'DISTÂNCIA · KM'},
+   {value:input.avgPace&&input.avgPace!=='0:00'?input.avgPace.replace(/\s*\/km$/,''):'—',label:'PACE MÉDIO · /KM'},
+   {value:timeText(input.durationSeconds),label:'TEMPO TOTAL'},
+  ];
+  stats.forEach((stat,i)=>{
+   const x=34+i*226;
+   ctx.fillStyle='#ffffff';
+   fittedText(ctx,stat.value,x,1078,210,i===0?52:44,22);
+   ctx.fillStyle='#a7f3d0';
+   ctx.font='800 14px Arial, sans-serif';
+   ctx.fillText(stat.label,x,1108);
+  });
+
+  ctx.save();
+  ctx.shadowColor='transparent';
+  ctx.fillStyle='rgba(16,185,129,.78)';
+  ctx.fillRect(34,1138,652,2.5);
+  ctx.restore();
+
+  ctx.fillStyle='#f8fafc';
+  ctx.font='900 20px Arial, sans-serif';
+  ctx.fillText('CADA TREINO CONTA.',34,1178);
+  ctx.fillStyle='rgba(203,213,225,.9)';
+  ctx.font='700 15px Arial, sans-serif';
+  ctx.fillText('PRORUN LB · SEU TREINO EM MOVIMENTO',34,1208);
+  ctx.fillStyle='rgba(226,232,240,.62)';
+  ctx.font='12px Arial, sans-serif';
+  ctx.fillText(mapLibre?'Mapa 3D: OpenFreeMap · Esri · AWS Terrain':(completeMap||(view==='follow'&&follow?.hasMap))?'Mapa: Esri e colaboradores':'Percurso GPS registrado',34,1242);
+  ctx.restore();
  }};
 }
 

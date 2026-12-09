@@ -70,7 +70,7 @@ export function projectFollowPoint(point:GroundPoint,pose:FollowPose){
  return {x:pose.cx+pose.focal*r/z,y:pose.cy+pose.focal*(pose.h*Math.cos(pose.pitch)-d*Math.sin(pose.pitch))/z};
 }
 export interface FollowRenderer {draw:(ctx:CanvasRenderingContext2D,p:number,settings:FollowSettings,frame:RouteVideoFraming)=>void;dispose:()=>void;warnings:string[];hasMap:boolean;}
-export async function createFollowRenderer(input:MapPoint[],mode:MapDisplayMode,color:string,loadImage:(url:string,signal?:AbortSignal)=>Promise<HTMLImageElement>,signal?:AbortSignal,metrics?:{distanceKm:number;showKm?:boolean;showKmPace?:boolean;kmSplits?:KmSplit[]}):Promise<FollowRenderer>{
+export async function createFollowRenderer(input:MapPoint[],mode:MapDisplayMode,color:string,loadImage:(url:string,signal?:AbortSignal)=>Promise<HTMLImageElement>,signal?:AbortSignal,metrics?:{distanceKm:number;showKm?:boolean;showKmPace?:boolean;kmSplits?:KmSplit[]},panelWidth=656,panelHeight=650):Promise<FollowRenderer>{
  const plan=prepareFollowPlan(input,mode),controller=new AbortController(),images=new Map<string,HTMLCanvasElement>(),warnings:string[]=[];
  const abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
  const budget=setTimeout(abort,18000);let cursor=0;
@@ -79,11 +79,11 @@ export async function createFollowRenderer(input:MapPoint[],mode:MapDisplayMode,
  if(signal?.aborted){for(const image of images.values()){image.width=0;image.height=0;}images.clear();throw new DOMException('Geração cancelada.','AbortError');}
  if(images.size<plan.tiles.length)warnings.push('Algumas imagens do trajeto não carregaram. As áreas ausentes usarão fundo limpo.');
  const ground=document.createElement('canvas');ground.width=1024;ground.height=1024;const g=ground.getContext('2d');if(!g)throw new Error('Câmera de acompanhamento indisponível.');
- const gpu=images.size?createFollowGroundGL(plan.tiles.flatMap(tile=>{const image=images.get(`${tile.x}:${tile.y}`);return image?[{...tile,image}]:[];})):null;
+ const gpu=images.size?createFollowGroundGL(plan.tiles.flatMap(tile=>{const image=images.get(`${tile.x}:${tile.y}`);return image?[{...tile,image}]:[];}),panelWidth,panelHeight):null;
  const markers=metrics?.showKm?shareMapMetrics(plan.route.points,metrics.distanceKm,metrics.kmSplits||[]).markers.map(marker=>{const point=world(marker.point,plan.zoom),size=256*2**plan.zoom;while(point.x-plan.points[0].x>size/2)point.x-=size;while(point.x-plan.points[0].x< -size/2)point.x+=size;return {...marker,point};}):[];
  let disposed=false;
  return {warnings,hasMap:images.size>0,dispose(){disposed=true;gpu?.dispose();for(const image of images.values()){image.width=0;image.height=0;}images.clear();ground.width=0;ground.height=0;},draw(ctx,p,settings,frame){
-  if(disposed)return;const pose=followPose(plan,p,settings,frame),{width,height}=pose;
+  if(disposed)return;const pose=followPose(plan,p,settings,frame,panelWidth,panelHeight),{width,height}=pose;
   const sky=ctx.createLinearGradient(0,0,0,height);sky.addColorStop(0,'#547e88');sky.addColorStop(.4,'#142e34');sky.addColorStop(1,'#061c21');ctx.fillStyle=sky;ctx.fillRect(0,0,width,height);
   const accelerated=gpu?.draw(pose);
   if(accelerated){ctx.drawImage(gpu!.canvas,0,0);drawFollowLines(ctx,plan,pose,p,color);}

@@ -901,7 +901,7 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
 
   const openRouteVideo=()=>{
     if(points.length<2)return;
-    setVideoSceneInput({points:points.map(point=>[point[0],point[1]]),title:customTitle,athleteName:data.athleteName,date:data.date,distanceKm:data.distanceKm,durationSeconds:data.durationSeconds,avgPace:data.avgPace,mapMode:mapDisplayMode,routeColor:stravaRouteColor==='emerald'?'#10b981':stravaRouteColor==='white'?'#ffffff':stravaRouteColor==='black'?'#0f172a':'#fb923c',logoUrl:processedLogoUrl,showLogo,showKm,showKmPace,kmSplits:kmMetrics.markers.length?savedRoute?.kmSplits:undefined});
+    setVideoSceneInput({points:points.map(point=>[point[0],point[1]]),title:customTitle,athleteName:data.athleteName,date:data.date,distanceKm:data.distanceKm,durationSeconds:data.durationSeconds,avgPace:data.avgPace,mapMode:mapDisplayMode,routeColor:stravaRouteColor==='emerald'?'#10b981':stravaRouteColor==='white'?'#ffffff':stravaRouteColor==='black'?'#0f172a':'#fb923c',logoUrl:'/logo.png?v=11',showLogo,showKm,showKmPace,kmSplits:kmMetrics.markers.length?savedRoute?.kmSplits:undefined});
     setIsVideoOpen(true);
   };
 

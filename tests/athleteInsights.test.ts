@@ -258,11 +258,15 @@ test('buildMonthlyEvolutionReport summarizes month metrics and formats share tex
   const report = buildMonthlyEvolutionReport(athlete, plan, today, '2026-11');
   assert.equal(report.totalKm, 20);
   assert.equal(report.workoutsCompleted, 2);
+  assert.equal(report.completedPlanned, 2);
   assert.equal(report.adherencePct, 100);
   assert.equal(report.avgReadiness, 87);
   assert.equal(report.avgRpe, 7);
+  assert.equal(report.experienceLevel, 'Intermediário');
+  assert.ok(!report.monthLabel.includes(' De '));
   assert.ok(report.shareText.includes('Mariana Silva'));
   assert.ok(report.shareText.includes('20.0 km'));
+  assert.ok(report.shareText.includes('2 treinos concluídos'));
   assert.ok(report.shareText.includes('Índice de Corrida'));
   assert.ok(!report.shareText.includes('VDOT'));
 });

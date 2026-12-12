@@ -98,6 +98,7 @@ export interface MonthlyEvolutionReport {
   athleteName: string;
   workoutsCompleted: number;
   plannedWorkouts: number;
+  completedPlanned: number;
   adherencePct: number;
   totalKm: number;
   plannedKm: number;
@@ -106,6 +107,7 @@ export interface MonthlyEvolutionReport {
   avgRpe: number | null;
   avgReadiness: number | null;
   vdot: number;
+  experienceLevel: string;
   zoneAdherencePct: number | null;
   bestSessionLabel: string | null;
   goalLabel: string | null;
@@ -843,23 +845,26 @@ export function buildMonthlyEvolutionReport(
 
   const avgRpe = rpes.length > 0 ? Math.round((rpes.reduce((s, v) => s + v, 0) / rpes.length) * 10) / 10 : null;
   const avgPaceStr = pacedKm > 0 && pacedMinutes > 0 ? formatPaceMinPerKm(pacedMinutes / pacedKm) : null;
-  const vdot = athlete?.metrics?.vdot || 40;
+  const rawVdot = athlete?.metrics?.vdot || 40;
+  const vdot = Math.round(rawVdot * 10) / 10;
   const zoneSummary = computeZoneAdherence(athlete, plan, today);
 
   const [y, m] = monthKey.split('-').map(Number);
   const monthDate = new Date(y, (m || 1) - 1, 1);
-  const monthLabel = monthDate.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  const rawMonthLabel = monthDate.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  const monthLabel = rawMonthLabel ? rawMonthLabel.charAt(0).toUpperCase() + rawMonthLabel.slice(1) : monthKey;
   const athleteName = athlete?.name || 'Atleta';
+  const workoutsWord = completedList.length === 1 ? 'treino concluído' : 'treinos concluídos';
 
   const shareLines = [
-    `📊 Resumo Mensal ProRun LB — ${athleteName} (${monthLabel})`,
+    `📊 Relatório Mensal ProRun LB — ${athleteName} (${monthLabel})`,
     `🏃 Volume executado: ${totalKm.toFixed(1)} km${plannedKm > 0 ? ` de ${plannedKm.toFixed(1)} km previstos` : ''}`,
-    `✅ Treinos concluídos: ${completedList.length} (${adherencePct}% de adesão)`,
-    avgPaceStr ? `⏱️ Ritmo médio: ${avgPaceStr}` : null,
+    `✅ ${completedList.length} ${workoutsWord} (${adherencePct}% de adesão ao plano)`,
+    avgPaceStr ? `⏱️ Ritmo médio: ${avgPaceStr}${totalMinutes > 0 ? ` · Tempo total: ${formatHoursMinutes(Math.round(totalMinutes))}` : ''}` : null,
     `⚡ Índice de Corrida: ${vdot}${zoneSummary.adherencePct !== null ? ` · Fidelidade de zona: ${zoneSummary.adherencePct}%` : ''}`,
-    avgReadiness !== null ? `💚 Prontidão média: ${avgReadiness}%` : null,
+    avgReadiness !== null ? `💚 Prontidão média: ${avgReadiness}%${avgRpe !== null ? ` · PSE médio: ${avgRpe}/10` : ''}` : null,
     bestSessionLabel ? `🔥 Destaque do mês: ${bestSessionLabel}` : null,
-    plan?.specificGoal ? `🎯 Meta: ${plan.specificGoal}` : null,
+    plan?.specificGoal ? `🎯 Meta do ciclo: ${plan.specificGoal}` : null,
   ].filter(Boolean);
 
   return {
@@ -868,6 +873,7 @@ export function buildMonthlyEvolutionReport(
     athleteName,
     workoutsCompleted: completedList.length,
     plannedWorkouts: plannedWorkoutsList.length,
+    completedPlanned,
     adherencePct,
     totalKm,
     plannedKm,
@@ -876,6 +882,7 @@ export function buildMonthlyEvolutionReport(
     avgRpe,
     avgReadiness,
     vdot,
+    experienceLevel: athlete?.experience || 'Corredor',
     zoneAdherencePct: zoneSummary.adherencePct,
     bestSessionLabel,
     goalLabel: plan?.specificGoal || null,

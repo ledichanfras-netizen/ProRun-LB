@@ -6,6 +6,8 @@ import { formatDistance } from '../utils/formatDistance';
 import { buildCoachTriageSummary } from '../utils/athleteInsights';
 import { MenstrualReadinessSummary } from './MenstrualReadiness';
 import { MonthlyReportModal } from './MonthlyReportModal';
+import { AnnualReportModal } from './AnnualReportModal';
+import { TeamVolumeOverviewPanel } from './TeamVolumeOverviewPanel';
 import { Link } from 'react-router-dom';
 
 const dateLabel = (date?: string) => (date ? date.split('-').reverse().join('/') : 'Sem registro');
@@ -28,6 +30,10 @@ export function CoachOverview({
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [reportAthleteId, setReportAthleteId] = useState<string | null>(null);
+  const [annualReportTarget, setAnnualReportTarget] = useState<{
+    athleteId: string;
+    year: number;
+  } | null>(null);
 
   const triage = useMemo(
     () => buildCoachTriageSummary(athletes, plans, today),
@@ -85,6 +91,9 @@ export function CoachOverview({
 
   const reportAthlete = reportAthleteId
     ? athletes.find((a) => a.id === reportAthleteId) || null
+    : null;
+  const annualReportAthlete = annualReportTarget
+    ? athletes.find((a) => a.id === annualReportTarget.athleteId) || null
     : null;
 
   return (
@@ -216,6 +225,17 @@ export function CoachOverview({
           </p>
         </details>
       </section>
+
+      <TeamVolumeOverviewPanel
+        athletes={athletes}
+        plans={plans}
+        today={today}
+        isLight={isLight}
+        onOpenAthlete={onOpen}
+        onOpenAnnualReport={(athleteId, year) =>
+          setAnnualReportTarget({ athleteId, year })
+        }
+      />
 
       <section className="space-y-4">
         <h3 className="font-black uppercase italic text-base">Acompanhamento dos atletas</h3>
@@ -556,6 +576,18 @@ export function CoachOverview({
           plan={plans[reportAthlete.id]}
           today={today}
           isLight={isLight}
+        />
+      )}
+
+      {annualReportAthlete && annualReportTarget && (
+        <AnnualReportModal
+          isOpen={Boolean(annualReportAthlete)}
+          onClose={() => setAnnualReportTarget(null)}
+          athlete={annualReportAthlete}
+          plan={plans[annualReportAthlete.id]}
+          today={today}
+          isLight={isLight}
+          initialYear={annualReportTarget.year}
         />
       )}
     </section>

@@ -1,7 +1,8 @@
 import { BillingExpiryCard } from '../components/BillingExpiryCard';
-import { WeeklyVolumeChart } from '../components/WeeklyVolumeChart';
 import { CoachOverview } from '../components/CoachOverview';
 import { MonthlyReportModal } from '../components/MonthlyReportModal';
+import { AnnualReportModal } from '../components/AnnualReportModal';
+import { VolumeControlPanel } from '../components/VolumeControlPanel';
 import { activityDistance, getTrainingActivities, weekStart } from '../utils/trainingActivities';
 import { getTodayDateString } from '../utils/time';
 import { MenstrualReadinessSummary } from '../components/MenstrualReadiness';
@@ -92,6 +93,8 @@ export default function Dashboard() {
   const [stressChartMode, setStressChartMode] = useState<'simple' | 'technical'>('simple');
   const [showAdvancedPhysiology, setShowAdvancedPhysiology] = useState(userRole === 'coach');
   const [showReportModal, setShowReportModal] = useState(false);
+  const [showAnnualReportModal, setShowAnnualReportModal] = useState(false);
+  const [annualReportYear, setAnnualReportYear] = useState<number>(() => Number(today.slice(0, 4)) || 2026);
   const [replyTargetKey, setReplyTargetKey] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
   const [replyReaction, setReplyReaction] = useState('');
@@ -501,17 +504,33 @@ export default function Dashboard() {
 
         <div className="flex flex-wrap items-center gap-2.5">
           {activeAthlete && (
-            <button
-              type="button"
-              onClick={() => setShowReportModal(true)}
-              className={`min-h-[44px] px-4 py-2.5 rounded-xl border font-bold text-xs flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-                isLight
-                  ? 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                  : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
-              }`}
-            >
-              <FileBarChart2 className="w-4 h-4 text-emerald-500" /> Relatório Mensal
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setShowReportModal(true)}
+                className={`min-h-[44px] px-4 py-2.5 rounded-xl border font-bold text-xs flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  isLight
+                    ? 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                <FileBarChart2 className="w-4 h-4 text-emerald-500" /> Relatório Mensal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAnnualReportYear(Number(today.slice(0, 4)) || 2026);
+                  setShowAnnualReportModal(true);
+                }}
+                className={`min-h-[44px] px-4 py-2.5 rounded-xl border font-bold text-xs flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  isLight
+                    ? 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                    : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                <TrendingUp className="w-4 h-4 text-emerald-500" /> Relatório Anual
+              </button>
+            </>
           )}
           {userRole === 'coach' && selectedAthleteId && (
             <button
@@ -1509,15 +1528,21 @@ export default function Dashboard() {
         </section>
       )}
 
-      {/* Volume Semanal + Feed Enriquecido */}
+      {/* Controle de Volume (Semanal, Mensal, Anual) + Feed Enriquecido */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2">
-          <div className={`p-6 rounded-3xl shadow-sm border ${surface}`}>
-            <h2 className="text-lg font-black flex items-center gap-2 tracking-tight mb-5">
-              <TrendingUp className="text-emerald-500 w-5 h-5" /> Distribuição de Volume Semanal
-            </h2>
-            <WeeklyVolumeChart history={metrics.history} isLight={isLight} />
-          </div>
+        <div className="lg:col-span-2 min-w-0">
+          {activeAthlete && (
+            <VolumeControlPanel
+              athlete={activeAthlete}
+              plan={athletePlan}
+              today={today}
+              isLight={isLight}
+              onOpenAnnualReport={(year) => {
+                setAnnualReportYear(year);
+                setShowAnnualReportModal(true);
+              }}
+            />
+          )}
         </div>
 
         <div>
@@ -1693,6 +1718,18 @@ export default function Dashboard() {
           plan={athletePlan}
           today={today}
           isLight={isLight}
+        />
+      )}
+
+      {activeAthlete && (
+        <AnnualReportModal
+          isOpen={showAnnualReportModal}
+          onClose={() => setShowAnnualReportModal(false)}
+          athlete={activeAthlete}
+          plan={athletePlan}
+          today={today}
+          isLight={isLight}
+          initialYear={annualReportYear}
         />
       )}
     </div>

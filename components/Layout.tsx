@@ -1,5 +1,5 @@
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { NavLink, useNavigate, useLocation } from 'react-router-dom';
 import { 
   Trophy,
@@ -36,6 +36,26 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
   const { athletes, selectedAthleteId, setSelectedAthleteId, userRole, logout, isCloudConnected, notifications, theme, toggleTheme } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
+  const mainRef = useRef<HTMLElement | null>(null);
+
+  const scrollToTop = useCallback(() => {
+    const scroller = mainRef.current;
+    if (scroller) {
+      scroller.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+      scroller.scrollTop = 0;
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  }, []);
+
+  useEffect(() => {
+    scrollToTop();
+    const rafId = window.requestAnimationFrame(() => {
+      scrollToTop();
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [location.pathname, location.search, location.key, selectedAthleteId, scrollToTop]);
 
   const unreadCount = notifications.filter(n => !n.read).length;
 
@@ -158,7 +178,10 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
             <NavLink
               key={item.to}
               to={item.to}
-              onClick={() => setIsSidebarOpen(false)}
+              onClick={() => {
+                setIsSidebarOpen(false);
+                scrollToTop();
+              }}
               className={({ isActive }) => `
                 flex items-center gap-4 px-5 py-4 rounded-2xl transition-all duration-300 group
                 ${isActive 
@@ -238,7 +261,10 @@ const Layout: React.FC<LayoutProps> = ({ children }) => {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 min-w-0 max-w-full overflow-y-auto overscroll-y-contain h-[calc(100vh-64px)] md:h-full bg-[#020617] scroll-smooth">
+      <main
+        ref={mainRef}
+        className="flex-1 min-w-0 max-w-full overflow-y-auto overscroll-y-contain h-[calc(100vh-64px)] md:h-full bg-[#020617]"
+      >
         <div className="max-w-7xl mx-auto p-4 md:p-10 space-y-8 pb-32">
           {children}
         </div>

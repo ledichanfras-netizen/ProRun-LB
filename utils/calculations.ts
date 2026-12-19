@@ -210,10 +210,12 @@ export const calculateRacePredictions = (vdot: number): RacePrediction[] => {
 
 export const parsePaceToMinPerKm = (paceStr: string): number => {
   if (!paceStr) return 0;
-  const cleanPace = paceStr.replace('/km', '').trim();
-  if (!cleanPace.includes(':')) return 0;
-  const [m, s] = cleanPace.split(':').map(Number);
-  return m + (s / 60);
+  const match = String(paceStr).trim().match(/(\d{1,2}):([0-5]\d)/);
+  if (!match) return 0;
+  const m = Number(match[1]);
+  const s = Number(match[2]);
+  if (!Number.isFinite(m) || !Number.isFinite(s) || (m === 0 && s === 0)) return 0;
+  return m + s / 60;
 };
 
 export const formatDistanceTime = (seconds: number): string => {

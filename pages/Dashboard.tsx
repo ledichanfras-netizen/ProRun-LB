@@ -860,35 +860,93 @@ export default function Dashboard() {
 
       {/* Fidelidade de Zona / Ritmo + Diagnóstico IA */}
       {activeAthlete && (
-        <div className={`p-5 sm:p-6 rounded-3xl border shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4 ${surface}`}>
-          <div className="flex items-start gap-3.5 min-w-0">
-            <div className="bg-teal-500/10 p-3 rounded-2xl text-teal-600 dark:text-teal-400 shrink-0">
-              <Gauge className="w-6 h-6" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-black">Fidelidade às Zonas de Ritmo</h2>
-                {zoneAdherence.adherencePct !== null && (
-                  <span className="text-xs font-black tabular-nums text-emerald-600 dark:text-emerald-400">
-                    · {zoneAdherence.adherencePct}% no alvo
-                  </span>
-                )}
+        <div className={`p-5 sm:p-6 rounded-3xl border shadow-sm space-y-4 ${surface}`}>
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="bg-teal-500/10 p-3 rounded-2xl text-teal-600 dark:text-teal-400 shrink-0">
+                <Gauge className="w-6 h-6" />
               </div>
-              <p className="text-xs font-bold mt-1">{zoneAdherence.headline}</p>
-              <p className={`text-xs mt-0.5 ${muted}`}>{zoneAdherence.detail}</p>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-sm font-black">Fidelidade às Zonas de Ritmo</h2>
+                  {zoneAdherence.adherencePct !== null && (
+                    <span className={`text-xs font-black tabular-nums ${
+                      zoneAdherence.adherencePct >= 75
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : zoneAdherence.adherencePct >= 50
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-rose-600 dark:text-rose-400'
+                    }`}>
+                      · {zoneAdherence.adherencePct}% no alvo
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs font-bold mt-1">{zoneAdherence.headline}</p>
+                <p className={`text-xs mt-0.5 ${muted}`}>{zoneAdherence.detail}</p>
+              </div>
             </div>
+
+            <Link
+              to="/assessments"
+              className={`min-h-[44px] px-4 py-2.5 rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                isLight
+                  ? 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                  : 'border-slate-700 text-slate-200 hover:bg-slate-800'
+              }`}
+            >
+              Ver Minhas Zonas <ChevronRight className="w-3.5 h-3.5" />
+            </Link>
           </div>
 
-          <Link
-            to="/assessments"
-            className={`min-h-[44px] px-4 py-2.5 rounded-xl border font-bold text-xs flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
-              isLight
-                ? 'border-slate-200 text-slate-700 hover:bg-slate-50'
-                : 'border-slate-700 text-slate-200 hover:bg-slate-800'
-            }`}
-          >
-            Ver Minhas Zonas <ChevronRight className="w-3.5 h-3.5" />
-          </Link>
+          {zoneAdherence.recentSessions.length > 0 && (
+            <details className={`pt-3 border-t ${isLight ? 'border-slate-200/80' : 'border-slate-800'}`}>
+              <summary className={`cursor-pointer text-xs font-bold py-1 ${muted} hover:text-emerald-600 dark:hover:text-emerald-400`}>
+                Ver últimos {zoneAdherence.recentSessions.length} treinos avaliados
+              </summary>
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full text-xs border-collapse min-w-[460px]">
+                  <thead>
+                    <tr className={`border-b ${isLight ? 'border-slate-200 text-slate-500' : 'border-slate-800 text-slate-400'}`}>
+                      <th scope="col" className="text-left py-2 pr-3 font-bold">Data</th>
+                      <th scope="col" className="text-left py-2 px-2 font-bold">Treino</th>
+                      <th scope="col" className="text-right py-2 px-2 font-bold">Realizado</th>
+                      <th scope="col" className="text-right py-2 px-2 font-bold">Faixa alvo</th>
+                      <th scope="col" className="text-right py-2 pl-2 font-bold">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {zoneAdherence.recentSessions.map((s, idx) => (
+                      <tr
+                        key={`${s.date}-${s.type}-${idx}`}
+                        className={`border-b last:border-b-0 ${isLight ? 'border-slate-100' : 'border-slate-800/70'}`}
+                      >
+                        <td className="py-2 pr-3 tabular-nums whitespace-nowrap">{formatShortDateBr(s.date)}</td>
+                        <td className="py-2 px-2">
+                          <span className="font-bold">{s.type}</span>
+                          {s.targetLabel && (
+                            <span className={`block text-[10px] ${muted}`}>{s.targetLabel}</span>
+                          )}
+                        </td>
+                        <td className="py-2 px-2 text-right font-black tabular-nums whitespace-nowrap">{s.actualPaceStr}</td>
+                        <td className="py-2 px-2 text-right tabular-nums whitespace-nowrap">
+                          {s.targetMinPaceStr}–{s.targetMaxPaceStr}/km
+                        </td>
+                        <td className="py-2 pl-2 text-right font-bold whitespace-nowrap">
+                          {s.status === 'on_target' ? (
+                            <span className="text-emerald-600 dark:text-emerald-400">No alvo</span>
+                          ) : s.status === 'too_fast' ? (
+                            <span className="text-amber-600 dark:text-amber-400">Mais rápido</span>
+                          ) : (
+                            <span className={muted}>Mais lento</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          )}
         </div>
       )}
 

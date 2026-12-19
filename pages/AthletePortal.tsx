@@ -1263,7 +1263,7 @@ const AthletePortal: React.FC = () => {
   };
 
   return (
-    <div className="max-w-md mx-auto space-y-6 pb-24 animate-fade-in no-print">
+    <div className="w-full max-w-6xl mx-auto space-y-6 pb-24 animate-fade-in no-print">
       {/* Header com Status Físico */}
       <div className="flex flex-col gap-4 px-2">
         {/* Banner Global de Recuperação de Corrida Interrompida (Botão Voltar / Queda de App) */}
@@ -1343,19 +1343,20 @@ const AthletePortal: React.FC = () => {
           </div>
         )}
 
-        <div className="flex justify-between items-end">
-          <div>
-            <p className="text-[10px] font-black text-emerald-400 uppercase tracking-widest mb-1">
-              {getAppNow().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}
-            </p>
-            <h1 className="text-2xl font-black text-white italic uppercase tracking-tighter">
-              Olá, <span className="text-emerald-500">{activeAthlete.name.split(' ')[0]}</span>!
-            </h1>
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="flex justify-between items-end">
+            <div>
+              <p className="text-[10px] font-black text-emerald-400 uppercase tracking-widest mb-1">
+                {getAppNow().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}
+              </p>
+              <h1 className="text-2xl lg:text-3xl font-black text-white italic uppercase tracking-tighter">
+                Olá, <span className="text-emerald-500">{activeAthlete.name.split(' ')[0]}</span>!
+              </h1>
+            </div>
           </div>
-        </div>
-        
-        {/* Gamification Dashboard */}
-        <div className="grid grid-cols-2 gap-3">
+          
+          {/* Gamification Dashboard */}
+          <div className="grid grid-cols-2 gap-3 lg:w-[440px] shrink-0">
           <div className="bg-white rounded-3xl p-4 border border-slate-100 shadow-sm flex flex-col justify-between">
             <div className="flex justify-between items-start mb-3">
                <div>
@@ -1392,10 +1393,11 @@ const AthletePortal: React.FC = () => {
             </div>
           </div>
         </div>
+        </div>
       </div>
 
       {/* Abas do Portal do Atleta */}
-      <div className="bg-slate-900 border border-slate-800 p-1.5 rounded-[1.8rem] flex gap-1 shadow-inner">
+      <div className="bg-slate-900 border border-slate-800 p-1.5 rounded-[1.8rem] flex gap-1 shadow-inner lg:max-w-xl">
         <button
           onClick={() => setActivePortalTab('current')}
           className={`flex-1 py-3 px-2 text-center rounded-2xl font-black text-[10px] sm:text-[11px] uppercase tracking-wider italic transition-all flex justify-center items-center gap-1.5 ${
@@ -1434,6 +1436,8 @@ const AthletePortal: React.FC = () => {
 
       {activePortalTab === 'current' ? (
         <>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          <div className="lg:col-span-5 lg:order-2">
           {/* CARD MENOR DE PRONTIDÃO DIÁRIA (CONFORME O ANEXO, SUPORTANDO LIGHT/DARK MODE) */}
           {(() => {
             const todayDateStr = getTodayDateString();
@@ -1577,8 +1581,7 @@ const AthletePortal: React.FC = () => {
               </div>
             );
           })()}
-
-          <FreeRunPanel key={activeAthlete.id} athlete={activeAthlete} compact />
+          </div>
 
           {/* MODAL DO FORMULÁRIO DE PRONTIDÃO DIÁRIA */}
           {showPortalForm && createPortal(
@@ -2388,6 +2391,7 @@ const AthletePortal: React.FC = () => {
             document.body
           )}
 
+      <div className="lg:col-span-7 lg:order-1 space-y-6">
       {/* Card Destaque: Treino de Hoje */}
       <PortalScheduleStatus state={scheduleState} coach={userRole==='coach'} isLight={isLight} loading={isLoading} failed={planLoadError} onRefresh={()=>void refreshData()} onCalendar={()=>document.getElementById('portal-training-calendar')?.scrollIntoView({behavior:'smooth'})} onPrescription={()=>navigate('/periodization?publishWeek=current')} onFreeRun={()=>document.querySelector<HTMLButtonElement>('[data-start-free-run]')?.click()}/>
       {!todayWorkout&&latestCompleted&&<section className={`mx-2 p-5 rounded-3xl border space-y-3 ${isLight?'bg-white border-slate-200 text-slate-800':'bg-slate-900 border-slate-700 text-slate-100'}`}><h2 className="font-black uppercase italic text-sm">Último treino realizado · {latestCompleted.date.split('-').reverse().join('/')}</h2><p className="font-bold">{latestCompleted.workout.type}</p><p className="text-sm">{latestCompleted.workout.customDescription}</p><button type="button" className="px-4 py-3 rounded-xl border border-emerald-500/40 font-bold text-xs uppercase" onClick={()=>openWorkoutModal(latestCompleted.weekIndex,latestCompleted.dayIndex,latestCompleted.workout)}>Ver / editar detalhes</button></section>}
@@ -2633,10 +2637,16 @@ const AthletePortal: React.FC = () => {
       </div>
 
       )}
+      </div>
+      </div>
 
+      <FreeRunPanel key={activeAthlete.id} athlete={activeAthlete} compact />
+
+      {(yesterdayWorkout || tomorrowWorkout) && (
+      <div className={`px-2 grid grid-cols-1 ${yesterdayWorkout && tomorrowWorkout ? 'lg:grid-cols-2' : ''} gap-6 items-start`}>
       {/* Treino de Ontem (Acesso Rápido para Visualizar, Editar e Postar) */}
       {yesterdayWorkout && (
-        <div className={`mx-2 p-5 rounded-[2rem] border transition-all ${
+        <div className={`p-5 rounded-[2rem] border transition-all ${
           isLight 
             ? 'bg-gradient-to-br from-slate-50 via-white to-blue-50/40 border-slate-200/90 shadow-sm' 
             : 'bg-gradient-to-br from-slate-900 via-slate-900/95 to-blue-950/40 border-white/10 shadow-lg'
@@ -2793,7 +2803,7 @@ const AthletePortal: React.FC = () => {
 
       {/* Próximo Treino (Menos Ênfase) */}
       {tomorrowWorkout && (
-        <div className="mx-2 p-4 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-3xl flex items-center justify-between group hover:bg-white dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
+        <div className="p-4 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-white/10 rounded-3xl flex items-center justify-between group hover:bg-white dark:hover:bg-slate-800/80 transition-colors cursor-pointer"
              onClick={() => openWorkoutModal(tomorrowWorkout.weekIndex, tomorrowWorkout.dayIndex, tomorrowWorkout.workout)}>
           <div className="flex items-center gap-4">
             <div className={`w-12 h-12 rounded-2xl flex items-center justify-center text-xl shadow-sm ${tomorrowWorkout.isDescanso ? 'bg-blue-50 dark:bg-blue-500/10 text-blue-500 dark:text-blue-400' : 'bg-emerald-100 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'}`}>
@@ -2816,6 +2826,8 @@ const AthletePortal: React.FC = () => {
             <PlayCircle className="w-5 h-5 text-slate-300 dark:text-slate-600 group-hover:text-emerald-500 transition-colors" />
           </div>
         </div>
+      )}
+      </div>
       )}
 
       {/* Metas Ativas */}
@@ -3084,7 +3096,7 @@ const AthletePortal: React.FC = () => {
       {/* Navegação de Semanas Moderna */}
       <div id="portal-training-calendar" className="pt-4 px-2 scroll-mt-4">
         <h3 className="font-black text-slate-400 text-[10px] uppercase tracking-[0.2em] mb-6 italic">Cronograma Completo</h3>
-        <div className="space-y-6">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
           {visibleWeeks.slice().reverse().map((week, wIdx) => {
              const originalWeekIndex = allWeeks.findIndex(p => p.weekNumber === week.weekNumber);
              const isCurrentWeek = currentWeek?.weekNumber === week.weekNumber;
@@ -4149,7 +4161,7 @@ const AthletePortal: React.FC = () => {
               </div>
             </div>
           ) : (
-            <div className="space-y-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
               {activeAthlete.archivedPlans.map((archived) => {
                 const isExpanded = expandedArchivedId === archived.id;
                 

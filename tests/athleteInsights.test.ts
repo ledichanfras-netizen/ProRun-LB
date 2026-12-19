@@ -121,6 +121,100 @@ test('computeZoneAdherence flags easy runs executed faster than Z1 target pace',
   assert.ok(adherence.headline.includes('rápidas'));
 });
 
+test('computeZoneAdherence respects explicit description zone/pace, swapped customZones, and structured work steps', () => {
+  const athlete = makeAthlete({
+    metrics: { vdot: 45 },
+    customZones: [
+      { zone: 'Z1', name: 'Leve', description: '', minPace: '6:30', maxPace: '5:30', speedKmh: '' }, // intentionally swapped
+      { zone: 'Z2', name: 'Aeróbico', description: '', minPace: '4:40', maxPace: '5:05', speedKmh: '' },
+      { zone: 'Z3', name: 'Limiar', description: '', minPace: '4:20', maxPace: '4:35', speedKmh: '' },
+      { zone: 'Z4', name: 'Intervalado', description: '', minPace: '4:00', maxPace: '4:15', speedKmh: '' },
+      { zone: 'Z5', name: 'Velocidade', description: '', minPace: '3:40', maxPace: '3:55', speedKmh: '' },
+    ],
+  });
+
+  const plan: AthletePlan = {
+    startDate: '2026-11-23',
+    weeks: [
+      {
+        id: 'w1',
+        phase: 'Base',
+        weekNumber: 1,
+        totalVolume: 30,
+        isVisible: true,
+        workouts: [
+          // Rodagem explicitly prescribed in Z2 run at 4:50/km -> MUST be on_target
+          {
+            day: 'Segunda',
+            date: '2026-11-23',
+            type: 'Rodagem',
+            customDescription: 'Rodagem Z2 contínua confortável',
+            distance: 9,
+            actualDistance: 9,
+            actualDuration: '43:30',
+            completed: true,
+          },
+          // Longão with explicit pace range in description -> MUST use 05:53-06:47
+          {
+            day: 'Terça',
+            date: '2026-11-24',
+            type: 'Longão',
+            customDescription: 'Longão 8km ritmo 05:53 a 06:47 (Z2 construção)',
+            distance: 8,
+            actualDistance: 8,
+            actualDuration: '49:36', // 6:12/km
+            completed: true,
+          },
+          // Mixed interval WITHOUT completedSteps -> MUST be skipped instead of penalizing warmup/jogs
+          {
+            day: 'Quarta',
+            date: '2026-11-25',
+            type: 'Intervalado',
+            customDescription: 'Aquecimento 1.5km • 4x (200m @ 4:18-4:28) • Desaquecimento 1km',
+            distance: 5.4,
+            actualDistance: 5.44,
+            actualDuration: '31:57', // 5:52/km overall
+            completed: true,
+          },
+          // Structured interval WITH completedSteps -> evaluate work steps only
+          {
+            day: 'Quinta',
+            date: '2026-11-26',
+            type: 'Intervalado',
+            distance: 6,
+            actualDistance: 6,
+            actualDuration: '32:00',
+            completed: true,
+            structuredWorkout: {
+              steps: [
+                { id: 'wu', name: 'Aquecimento', type: 'warmup', targetType: 'distance', targetValue: 1500 },
+                { id: 'i1', name: 'Tiro 1', type: 'interval', targetType: 'distance', targetValue: 1000, targetPaceMin: '4:05', targetPaceMax: '4:15' },
+              ],
+            },
+            gpsRoute: {
+              totalDistanceKm: 6,
+              totalDurationSeconds: 1920,
+              avgPace: '5:20 min/km',
+              source: 'live_gps',
+              recordedAt: '2026-11-26T10:00:00Z',
+              completedSteps: [
+                { stepId: 'wu', name: 'Aquecimento', type: 'warmup', targetType: 'distance', targetValue: 1500, completedDistanceMeters: 1500, completedDurationSeconds: 570, avgPace: '6:20' },
+                { stepId: 'i1', name: 'Tiro 1', type: 'interval', targetType: 'distance', targetValue: 1000, completedDistanceMeters: 1000, completedDurationSeconds: 250, avgPace: '4:10' },
+              ],
+            },
+          },
+        ],
+      },
+    ],
+  };
+
+  const adherence = computeZoneAdherence(athlete, plan, today);
+  assert.equal(adherence.evaluatedCount, 3); // mixed interval without splits skipped
+  assert.equal(adherence.onTargetCount, 3);
+  assert.equal(adherence.tooFastEasyCount, 0);
+  assert.equal(adherence.adherencePct, 100);
+});
+
 test('computeRunnerPassportStats aggregates archived + current plans, race PRs, GPS best 1K, shoe and countdown', () => {
   const athlete = makeAthlete({
     raceResults: [

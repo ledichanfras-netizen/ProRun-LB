@@ -40,6 +40,8 @@ export interface ZoneAdherenceSession {
   actualPaceStr: string;
   targetMinPaceStr: string;
   targetMaxPaceStr: string;
+  targetSource?: 'step' | 'description_pace' | 'description_zone' | 'default_zone';
+  targetLabel?: string;
   status: 'on_target' | 'too_fast' | 'too_slow';
 }
 
@@ -564,14 +566,150 @@ export function formatPaceMinPerKm(minPerKm: number): string {
   return `${mins}:${String(secs).padStart(2, '0')}/km`;
 }
 
-const mapWorkoutTypeToZone = (type: string): 'Z1' | 'Z2' | 'Z3' | 'Z4' | 'Z5' | null => {
+const ZONE_KEYS: readonly ('Z1' | 'Z2' | 'Z3' | 'Z4' | 'Z5')[] = ['Z1', 'Z2', 'Z3', 'Z4', 'Z5'];
+
+const mapWorkoutTypeToZones = (type: string): ('Z1' | 'Z2' | 'Z3' | 'Z4' | 'Z5')[] => {
   const normalized = (type || '').trim().toLowerCase();
-  if (normalized === 'regenerativo' || normalized === 'rodagem') return 'Z1';
-  if (normalized === 'longão' || normalized === 'longao' || normalized === 'maratona') return 'Z2';
-  if (normalized === 'limiar') return 'Z3';
-  if (normalized === 'intervalado') return 'Z4';
-  if (normalized === 'velocidade') return 'Z5';
+  if (normalized === 'regenerativo' || normalized === 'rodagem') return ['Z1'];
+  if (normalized === 'longão' || normalized === 'longao') return ['Z1', 'Z2'];
+  if (normalized === 'maratona') return ['Z2'];
+  if (normalized === 'limiar') return ['Z3'];
+  if (normalized === 'intervalado') return ['Z4'];
+  if (normalized === 'velocidade') return ['Z5'];
+  return [];
+};
+
+const extractExplicitZoneKeys = (text: string): ('Z1' | 'Z2' | 'Z3' | 'Z4' | 'Z5')[] => {
+  if (!text) return [];
+  const found = new Set<'Z1' | 'Z2' | 'Z3' | 'Z4' | 'Z5'>();
+  const rangeRegex = /\bZ([1-5])\s*(?:-|–|—|\/|a|ate|até|e)\s*Z?([1-5])\b/gi;
+  let rangeMatch: RegExpExecArray | null;
+  while ((rangeMatch = rangeRegex.exec(text)) !== null) {
+    const start = Math.min(Number(rangeMatch[1]), Number(rangeMatch[2]));
+    const end = Math.max(Number(rangeMatch[1]), Number(rangeMatch[2]));
+    for (let z = start; z <= end; z++) {
+      found.add(`Z${z}` as 'Z1' | 'Z2' | 'Z3' | 'Z4' | 'Z5');
+    }
+  }
+  const singleRegex = /\bZ([1-5])\b/gi;
+  let singleMatch: RegExpExecArray | null;
+  while ((singleMatch = singleRegex.exec(text)) !== null) {
+    found.add(`Z${singleMatch[1]}` as 'Z1' | 'Z2' | 'Z3' | 'Z4' | 'Z5');
+  }
+  return ZONE_KEYS.filter((k) => found.has(k));
+};
+
+const extractExplicitPaceRange = (text: string): { min: number; max: number; minStr: string; maxStr: string } | null => {
+  if (!text) return null;
+  // Prefer explicit pace ranges paired with "ritmo", "pace", "@", or "/km"
+  const rangePatterns = [
+    /(?:ritmo|pace|@)\s*(?:de\s*)?(\d{1,2}:[0-5]\d)\s*(?:a|até|ate|-|–|—)\s*(\d{1,2}:[0-5]\d)(?:\s*\/?\s*km)?/i,
+    /(\d{1,2}:[0-5]\d)\s*(?:a|até|ate|-|–|—)\s*(\d{1,2}:[0-5]\d)\s*(?:min)?\s*\/\s*km/i,
+  ];
+  for (const regex of rangePatterns) {
+    const match = text.match(regex);
+    if (!match) continue;
+    const p1 = parsePaceToMinPerKm(match[1]);
+    const p2 = parsePaceToMinPerKm(match[2]);
+    if (p1 >= 2.5 && p1 <= 15 && p2 >= 2.5 && p2 <= 15) {
+      const min = Math.min(p1, p2);
+      const max = Math.max(p1, p2);
+      return {
+        min,
+        max,
+        minStr: formatPaceMinPerKm(min).replace('/km', ''),
+        maxStr: formatPaceMinPerKm(max).replace('/km', ''),
+      };
+    }
+  }
   return null;
+};
+
+const unionZonePaceBounds = (
+  zoneKeys: ('Z1' | 'Z2' | 'Z3' | 'Z4' | 'Z5')[],
+  paces: ReturnType<typeof calculatePaces>
+): { min: number; max: number; minStr: string; maxStr: string; label: string } | null => {
+  let minVal = Infinity;
+  let maxVal = 0;
+  const matchedLabels: string[] = [];
+
+  for (const key of zoneKeys) {
+    const zone = paces.find((p) => p.zone === key);
+    if (!zone) continue;
+    const a = parsePaceToMinPerKm(zone.minPace);
+    const b = parsePaceToMinPerKm(zone.maxPace);
+    if (!a || !b) continue;
+    const zMin = Math.min(a, b);
+    const zMax = Math.max(a, b);
+    minVal = Math.min(minVal, zMin);
+    maxVal = Math.max(maxVal, zMax);
+    matchedLabels.push(key);
+  }
+
+  if (!Number.isFinite(minVal) || maxVal <= 0 || matchedLabels.length === 0) return null;
+  const label =
+    matchedLabels.length === 1
+      ? matchedLabels[0]
+      : `${matchedLabels[0]}–${matchedLabels[matchedLabels.length - 1]}`;
+  return {
+    min: minVal,
+    max: maxVal,
+    minStr: formatPaceMinPerKm(minVal).replace('/km', ''),
+    maxStr: formatPaceMinPerKm(maxVal).replace('/km', ''),
+    label,
+  };
+};
+
+const hasMixedIntervalStructure = (act: TrainingActivity): boolean => {
+  const steps = act.structuredWorkout?.steps || [];
+  if (steps.length >= 2) {
+    const hasWork = steps.some((s) => s.type === 'interval');
+    const hasEasy = steps.some((s) => s.type === 'warmup' || s.type === 'recovery' || s.type === 'cooldown');
+    if (hasWork && hasEasy) return true;
+  }
+  const desc = (act.customDescription || '').toLowerCase();
+  if (/\b\d+\s*x\s*\(?/i.test(desc) && /(aquec|desaq|recup|trote|pausa)/i.test(desc)) {
+    return true;
+  }
+  return false;
+};
+
+const computeCompletedWorkStepPace = (
+  act: TrainingActivity
+): { actualPace: number; minTarget: number; maxTarget: number; label: string } | null => {
+  const steps = act.structuredWorkout?.steps || [];
+  const completedSteps = act.gpsRoute?.completedSteps || act.route?.completedSteps || [];
+  if (steps.length === 0 || completedSteps.length === 0) return null;
+
+  const workSteps = completedSteps.filter((cs) => cs.type === 'interval' || cs.type === 'steady');
+  if (workSteps.length === 0) return null;
+
+  let weightedActual = 0;
+  let weightedMin = 0;
+  let weightedMax = 0;
+  let totalWeight = 0;
+
+  for (const cs of workSteps) {
+    const prescribed = steps.find((s) => s.id === cs.stepId);
+    if (!prescribed?.targetPaceMin) continue;
+    const pMin = parsePaceToMinPerKm(prescribed.targetPaceMin);
+    const pMax = prescribed.targetPaceMax ? parsePaceToMinPerKm(prescribed.targetPaceMax) : pMin;
+    const actual = parsePaceToMinPerKm(cs.avgPace);
+    if (!pMin || !pMax || actual < 2 || actual > 15) continue;
+    const weight = cs.completedDistanceMeters > 0 ? cs.completedDistanceMeters : Math.max(1, cs.completedDurationSeconds || 1);
+    weightedActual += actual * weight;
+    weightedMin += Math.min(pMin, pMax) * weight;
+    weightedMax += Math.max(pMin, pMax) * weight;
+    totalWeight += weight;
+  }
+
+  if (totalWeight <= 0) return null;
+  return {
+    actualPace: weightedActual / totalWeight,
+    minTarget: weightedMin / totalWeight,
+    maxTarget: weightedMax / totalWeight,
+    label: 'Bloco principal (GPS)',
+  };
 };
 
 export function computeZoneAdherence(
@@ -580,32 +718,103 @@ export function computeZoneAdherence(
   today: string
 ): ZoneAdherenceSummary {
   const vdot = athlete?.metrics?.vdot || 40;
-  const paces = athlete?.customZones?.length ? athlete.customZones : calculatePaces(vdot, athlete?.metrics?.fcThreshold, athlete?.metrics?.fcMax);
+  const paces = athlete?.customZones?.length
+    ? athlete.customZones
+    : calculatePaces(vdot, athlete?.metrics?.fcThreshold, athlete?.metrics?.fcMax);
   const activities = getTrainingActivities(plan).filter(
     (a) => a.completed && a.date <= today && isRunningShoeWorkout(a.type) && a.type !== 'Descanso' && a.type !== 'Prova'
   );
 
   const evaluated: ZoneAdherenceSession[] = [];
   for (const act of activities) {
-    const zoneKey = mapWorkoutTypeToZone(act.type);
-    if (!zoneKey) continue;
-    const zone = paces.find((p) => p.zone === zoneKey);
-    if (!zone) continue;
-
-    const minTarget = parsePaceToMinPerKm(zone.minPace); // faster bound (lower min/km)
-    const maxTarget = parsePaceToMinPerKm(zone.maxPace); // slower bound (higher min/km)
-    if (!minTarget || !maxTarget) continue;
-
     const dist = activityDistance(act);
-    const gpsAvgPace = act.gpsRoute?.avgPace ? parsePaceToMinPerKm(act.gpsRoute.avgPace) : 0;
-    let actualPace = gpsAvgPace >= 2 && gpsAvgPace <= 18 ? gpsAvgPace : 0;
-    if (!actualPace && dist > 0) {
-      const mins = getActivityDurationMinutes(act);
-      if (mins > 0) actualPace = mins / dist;
-    }
-    if (!actualPace || actualPace < 2 || actualPace > 15) continue;
+    const descText = `${act.customDescription || ''} ${act.objective || ''}`.trim();
 
-    // Give a practical ±5% tolerance band for real-world terrain/wind
+    let actualPace = 0;
+    let minTarget = 0;
+    let maxTarget = 0;
+    let targetSource: ZoneAdherenceSession['targetSource'] = 'default_zone';
+    let targetLabel = '';
+
+    // 1. If structured workout has recorded work steps, evaluate work blocks directly (excludes warmup/recovery/cooldown)
+    const stepWork = computeCompletedWorkStepPace(act);
+    if (stepWork) {
+      actualPace = stepWork.actualPace;
+      minTarget = stepWork.minTarget;
+      maxTarget = stepWork.maxTarget;
+      targetSource = 'step';
+      targetLabel = stepWork.label;
+    } else {
+      const isMixedInterval = hasMixedIntervalStructure(act);
+      const normalizedType = (act.type || '').trim().toLowerCase();
+      // Do not falsely compare a whole-session average pace (with warmup/recovery/cooldown) against interval/sprint zones
+      if (isMixedInterval || normalizedType === 'intervalado' || normalizedType === 'velocidade') {
+        continue;
+      }
+
+      const gpsAvgPace = act.gpsRoute?.avgPace ? parsePaceToMinPerKm(act.gpsRoute.avgPace) : 0;
+      actualPace = gpsAvgPace >= 2 && gpsAvgPace <= 18 ? gpsAvgPace : 0;
+      if (!actualPace && dist > 0) {
+        const mins = getActivityDurationMinutes(act);
+        if (mins > 0) actualPace = mins / dist;
+      }
+      if (!actualPace || actualPace < 2 || actualPace > 15) continue;
+
+      // 2. Main steady structured step target pace
+      const mainSteadyStep = (act.structuredWorkout?.steps || []).find(
+        (s) => s.type === 'steady' && s.targetPaceMin
+      );
+      if (mainSteadyStep?.targetPaceMin) {
+        const p1 = parsePaceToMinPerKm(mainSteadyStep.targetPaceMin);
+        const p2 = mainSteadyStep.targetPaceMax ? parsePaceToMinPerKm(mainSteadyStep.targetPaceMax) : p1;
+        if (p1 >= 2.5 && p1 <= 15 && p2 >= 2.5 && p2 <= 15) {
+          minTarget = Math.min(p1, p2);
+          maxTarget = Math.max(p1, p2);
+          targetSource = 'step';
+          targetLabel = 'Meta da prescrição';
+        }
+      }
+
+      // 3. Explicit pace range written in workout description (e.g. "ritmo 05:53 a 06:47")
+      if (!minTarget || !maxTarget) {
+        const descPace = extractExplicitPaceRange(descText);
+        if (descPace) {
+          minTarget = descPace.min;
+          maxTarget = descPace.max;
+          targetSource = 'description_pace';
+          targetLabel = 'Ritmo prescrito';
+        }
+      }
+
+      // 4. Explicit zone mention(s) in workout description (e.g. "Z2", "Z1-Z2", "Z1/Z2")
+      if (!minTarget || !maxTarget) {
+        const explicitZones = extractExplicitZoneKeys(descText);
+        if (explicitZones.length > 0) {
+          const union = unionZonePaceBounds(explicitZones, paces);
+          if (union) {
+            minTarget = union.min;
+            maxTarget = union.max;
+            targetSource = 'description_zone';
+            targetLabel = `Zona ${union.label}`;
+          }
+        }
+      }
+
+      // 5. Fallback to default zone mapping for the workout type
+      if (!minTarget || !maxTarget) {
+        const defaultZones = mapWorkoutTypeToZones(act.type);
+        const union = unionZonePaceBounds(defaultZones, paces);
+        if (!union) continue;
+        minTarget = union.min;
+        maxTarget = union.max;
+        targetSource = 'default_zone';
+        targetLabel = `Zona ${union.label}`;
+      }
+    }
+
+    if (!actualPace || !minTarget || !maxTarget) continue;
+
+    // Give a practical tolerance band (-5% faster / +6% slower) for real-world terrain, GPS & wind
     const fastLimit = minTarget * 0.95;
     const slowLimit = maxTarget * 1.06;
     const status: ZoneAdherenceSession['status'] =
@@ -617,8 +826,10 @@ export function computeZoneAdherence(
       distanceKm: dist,
       actualPaceMinKm: actualPace,
       actualPaceStr: formatPaceMinPerKm(actualPace),
-      targetMinPaceStr: zone.minPace,
-      targetMaxPaceStr: zone.maxPace,
+      targetMinPaceStr: formatPaceMinPerKm(minTarget).replace('/km', ''),
+      targetMaxPaceStr: formatPaceMinPerKm(maxTarget).replace('/km', ''),
+      targetSource,
+      targetLabel,
       status,
     });
   }
@@ -631,7 +842,7 @@ export function computeZoneAdherence(
       tooFastEasyCount: 0,
       adherencePct: null,
       headline: 'Aguardando ritmo registrado',
-      detail: 'Registre duração real ou GPS nos treinos para medir sua precisão nas zonas alvo.',
+      detail: 'Registre duração real ou GPS nos treinos contínuos para medir sua precisão nas zonas alvo.',
       recentSessions: [],
     };
   }
@@ -659,7 +870,7 @@ export function computeZoneAdherence(
     adherencePct,
     headline,
     detail,
-    recentSessions: recent.slice(-5).reverse(),
+    recentSessions: recent.slice(-8).reverse(),
   };
 }
 

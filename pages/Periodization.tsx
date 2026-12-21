@@ -13,7 +13,7 @@ import {savePrescriptionDraft,readPrescriptionDraft,clearPrescriptionDraft} from
 import {PrescriptionReview} from '../components/PrescriptionReview';
 import {acceptPrescriptionReview,isPrescriptionReviewAccepted} from '../utils/prescriptionReviewAcceptance';
 import {inspectPrescription} from '../utils/prescriptionIntelligence';
-import {syncPlanWorkoutDates,swapWorkoutsInPlan} from '../utils/planSchedule';
+import {syncPlanWorkoutDates,swapWorkoutsInPlan,findWorkoutSlotForDate,resolveWeekCalendarStart,resolveWorkoutDate} from '../utils/planSchedule';
 import {AthletePhoto} from '../components/AthletePhoto';
 import { activityDistance, freeRunsInWeek } from '../utils/trainingActivities';
 
@@ -154,7 +154,10 @@ const Periodization: React.FC = () => {
     setReschedulingWorkout({ weekIndex: wIdx, dayIndex: dIdx });
     setRescheduleTargetWeek(wIdx);
     setRescheduleTargetDay(dIdx);
-    if (fullPlan?.startDate) {
+    const resolvedOriginDate = resolveWorkoutDate(fullPlan, wIdx, dIdx);
+    if (resolvedOriginDate) {
+      setRescheduleTargetDate(resolvedOriginDate);
+    } else if (fullPlan?.startDate) {
       setRescheduleTargetDate(fullPlan.weeks[wIdx].workouts[dIdx].date||getWorkoutDateString(fullPlan.startDate, wIdx, dIdx));
     } else {
       setRescheduleTargetDate(getTodayDateString());
@@ -163,7 +166,11 @@ const Periodization: React.FC = () => {
 
   const handleRescheduleDateInput = (newDateStr: string) => {
     setRescheduleTargetDate(newDateStr);
-    if (fullPlan?.startDate && fullPlan.weeks?.length) {
+    const matchedSlot = findWorkoutSlotForDate(fullPlan, newDateStr);
+    if (matchedSlot) {
+      setRescheduleTargetWeek(matchedSlot.weekIndex);
+      setRescheduleTargetDay(matchedSlot.dayIndex);
+    } else if (fullPlan?.startDate && fullPlan.weeks?.length) {
       const { weekIndex, dayIndex } = getWorkoutIndicesFromDate(fullPlan.startDate, newDateStr, fullPlan.weeks.length);
       setRescheduleTargetWeek(weekIndex);
       setRescheduleTargetDay(dayIndex);
@@ -2423,7 +2430,8 @@ const Periodization: React.FC = () => {
                           onClick={() => {
                             setRescheduleTargetWeek(wIdx);
                             if (fullPlan.startDate) {
-                              setRescheduleTargetDate(getWorkoutDateString(fullPlan.startDate, wIdx, rescheduleTargetDay));
+                              const wStart = resolveWeekCalendarStart(fullPlan, wIdx);
+                              setRescheduleTargetDate(wStart ? getWorkoutDateString(wStart, 0, rescheduleTargetDay) : getWorkoutDateString(fullPlan.startDate, wIdx, rescheduleTargetDay));
                             }
                           }}
                           className={`px-3 py-2 rounded-xl text-xs font-black uppercase tracking-tight whitespace-nowrap transition-all ${
@@ -2442,11 +2450,33 @@ const Periodization: React.FC = () => {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {diasSemanaFull.map((dayName, dIdx) => {
                       const targetWeekData = fullPlan.weeks[rescheduleTargetWeek];
-                      const targetDayWorkout = targetWeekData?.workouts[dIdx];
-                      const isSelected = rescheduleTargetDay === dIdx;
-                      const isSourceDay = reschedulingWorkout.weekIndex === rescheduleTargetWeek && reschedulingWorkout.dayIndex === dIdx;
-                      const dayDateFormatted = fullPlan.startDate
-                        ? formatWorkoutDateShort(getWorkoutDate(fullPlan.startDate, rescheduleTargetWeek, dIdx))
+                      const targetWeekStart = resolveWeekCalendarStart(fullPlan, rescheduleTargetWeek);
+                      const slotDateIso = targetWeekStart
+                        ? getWorkoutDateString(targetWeekStart, 0, dIdx)
+                        : fullPlan.startDate
+                        ? getWorkoutDateString(fullPlan.startDate, rescheduleTargetWeek, dIdx)
+                        : '';
+                      const targetIsIrregular =
+                        Boolean(targetWeekData?.id?.startsWith('import-')) ||
+                        (targetWeekData?.workouts?.length ?? 0) !== 7;
+                      const targetDayWorkout =
+                        targetIsIrregular && slotDateIso
+                          ? targetWeekData?.workouts.find((w) => w?.date === slotDateIso)
+                          : targetWeekData?.workouts[dIdx];
+                      const originDateIso = resolveWorkoutDate(
+                        fullPlan,
+                        reschedulingWorkout.weekIndex,
+                        reschedulingWorkout.dayIndex
+                      );
+                      const isSelected = slotDateIso
+                        ? rescheduleTargetDate === slotDateIso
+                        : rescheduleTargetDay === dIdx;
+                      const isSourceDay = slotDateIso && originDateIso
+                        ? originDateIso === slotDateIso
+                        : reschedulingWorkout.weekIndex === rescheduleTargetWeek &&
+                          reschedulingWorkout.dayIndex === dIdx;
+                      const dayDateFormatted = slotDateIso
+                        ? formatWorkoutDateShort(parseDateString(slotDateIso))
                         : '';
 
                       return (
@@ -2454,9 +2484,10 @@ const Periodization: React.FC = () => {
                           key={dIdx}
                           type="button"
                           onClick={() => {
-                            setRescheduleTargetDay(dIdx);
-                            if (fullPlan.startDate) {
-                              setRescheduleTargetDate(getWorkoutDateString(fullPlan.startDate, rescheduleTargetWeek, dIdx));
+                            if (slotDateIso) {
+                              handleRescheduleDateInput(slotDateIso);
+                            } else {
+                              setRescheduleTargetDay(dIdx);
                             }
                           }}
                           className={`p-3 rounded-2xl border text-left transition-all flex flex-col gap-1.5 ${
@@ -2484,7 +2515,7 @@ const Periodization: React.FC = () => {
                           </div>
                           <div className="text-[11px] font-bold text-slate-300 truncate">
                             {targetDayWorkout?.type || 'Descanso'}
-                            {(targetDayWorkout?.distance || 0) > 0 && ` • ${formatDistance(targetDayWorkout.distance)} km`}
+                            {(targetDayWorkout?.distance || 0) > 0 && ` • ${formatDistance(targetDayWorkout?.distance)} km`}
                           </div>
                         </button>
                       );
@@ -2520,7 +2551,17 @@ const Periodization: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleConfirmReschedule}
-                  disabled={reschedulingWorkout.weekIndex === rescheduleTargetWeek && reschedulingWorkout.dayIndex === rescheduleTargetDay}
+                  disabled={
+                    reschedulingWorkout.weekIndex === rescheduleTargetWeek &&
+                    reschedulingWorkout.dayIndex === rescheduleTargetDay &&
+                    (!rescheduleTargetDate ||
+                      rescheduleTargetDate ===
+                        resolveWorkoutDate(
+                          fullPlan,
+                          reschedulingWorkout.weekIndex,
+                          reschedulingWorkout.dayIndex
+                        ))
+                  }
                   className="px-6 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:pointer-events-none text-slate-950 font-black text-xs uppercase italic tracking-wider rounded-xl transition-all shadow-lg shadow-emerald-500/20"
                 >
                   Confirmar Reagendamento

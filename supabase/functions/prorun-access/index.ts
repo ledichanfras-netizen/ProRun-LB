@@ -120,6 +120,44 @@ Deno.serve(async(req:Request)=>{
    check(await admin.from('prorun_invitations').insert({token_hash:await digest(raw),organization_id:organization,email:body.email.trim().toLowerCase(),name:body.name.trim(),role,athlete_id:athleteId,account_id:accountId,created_by:actor.user_id}));
    return respond({token:raw,expiresInDays:7});
   }
+  if(action==='delete_athlete'){
+   const athleteId=typeof body.athleteId==='string'?body.athleteId.trim():'';
+   if(!athleteId||athleteId.length>200)throw new Error('Identificador de atleta inválido.');
+   const target=await scopedAthlete(actor,athleteId);
+   const memberships=check(await admin.from('prorun_memberships').select('id').eq('athlete_id',target.id));
+   if(Array.isArray(memberships)&&memberships.length>0){
+    const membershipIds=memberships.map((m:any)=>m.id);
+    const paidInvoices=check(await admin.from('prorun_billing_invoices').select('id').in('membership_id',membershipIds).eq('status','paid').limit(1));
+    if(Array.isArray(paidInvoices)&&paidInvoices.length>0){
+     throw new Error('Este atleta possui cobranças pagas registradas e não pode ser excluído automaticamente.');
+    }
+    const allInvoices=check(await admin.from('prorun_billing_invoices').select('id').in('membership_id',membershipIds));
+    const invoiceIds=(allInvoices||[]).map((inv:any)=>inv.id);
+    if(invoiceIds.length>0){
+     check(await admin.from('prorun_billing_events').delete().in('invoice_id',invoiceIds));
+     check(await admin.from('prorun_billing_payments').delete().in('invoice_id',invoiceIds));
+    }
+    check(await admin.from('prorun_billing_events').delete().in('membership_id',membershipIds));
+    check(await admin.from('prorun_billing_invoices').delete().in('membership_id',membershipIds));
+    check(await admin.from('prorun_billing_notices').delete().in('membership_id',membershipIds));
+    check(await admin.from('prorun_memberships').delete().in('id',membershipIds));
+   }
+   check(await admin.from('prorun_invitations').delete().eq('athlete_id',target.id));
+   const linkedAccounts=check(await admin.from('prorun_accounts').select('user_id,role,platform_admin').eq('athlete_id',target.id));
+   for(const acc of linkedAccounts||[]){
+    if(acc.role!=='athlete'||acc.platform_admin||acc.user_id===actor.user_id){
+     throw new Error('Não é permitido excluir uma conta de treinador ou administrador vinculada a este registro.');
+    }
+    check(await admin.from('prorun_accounts').delete().eq('user_id',acc.user_id).eq('role','athlete'));
+    try{await admin.auth.admin.deleteUser(acc.user_id);}catch{}
+   }
+   for(const [table,col] of [['cycle_reports','athlete_id'],['athlete_plans','athlete_id'],['athlete_plans','id'],['subscriptions','athlete_id']] as const){
+    const res=await admin.from(table).delete().eq(col,target.id);
+    if(res.error&&!['42P01','42703','PGRST204','PGRST205'].includes(res.error.code||''))console.warn(`Cleanup ${table}.${col} failed:`,res.error.message);
+   }
+   check(await admin.from('athletes').delete().eq('id',target.id).select('id').single());
+   return respond({success:true,id:target.id});
+  }
   return respond({error:'Ação inválida.'},400);
  }catch(error){console.error('Access operation failed:',error.message);return new Response(JSON.stringify({error:'Não foi possível concluir. '+String(error.message).slice(0,200)}),{status:400,headers});}
 });

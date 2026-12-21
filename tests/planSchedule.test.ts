@@ -185,3 +185,94 @@ test('inspectPrescription with allowCoachOverrides permits coach date moves, lon
   });
   assert.ok(brokenReport.errors.some((e) => e.includes('distância inválida')));
 });
+
+test('rescheduling Friday 18/12 Rodagem 6k to Tuesday 15/12 syncs slots, portal schedule, and consistency metrics', async () => {
+  const { findWorkoutSlotForDate, resolveWorkoutDate } = await import('../utils/planSchedule');
+  const { getTrainingActivities } = await import('../utils/trainingActivities');
+  const { selectPortalSchedule } = await import('../utils/portalSchedule');
+  const { buildAuthoritativeWorkoutPlanUpdate } = await import('../utils/planWorkoutSave');
+
+  const plan: AthletePlan = {
+    startDate: '2026-12-14',
+    weeks: [
+      {
+        ...makeWeek(1, '2026-12-14', {
+          1: { type: 'Descanso', distance: 0 },
+          4: { type: 'Rodagem', distance: 6, customDescription: 'Rodagem 6k' },
+        }),
+        isVisible: true,
+      },
+    ],
+  };
+
+  const targetSlot = findWorkoutSlotForDate(plan, '2026-12-15');
+  assert.deepEqual(targetSlot, { weekIndex: 0, dayIndex: 1 });
+
+  // Path 1: swapWorkoutsInPlan (modal "Mudar Data")
+  const swapped = swapWorkoutsInPlan(plan, 0, 4, targetSlot!.weekIndex, targetSlot!.dayIndex, '2026-12-15');
+  assert.equal(swapped.weeks[0].workouts[1].type, 'Rodagem');
+  assert.equal(swapped.weeks[0].workouts[1].distance, 6);
+  assert.equal(swapped.weeks[0].workouts[1].day, 'Terça-feira');
+  assert.equal(swapped.weeks[0].workouts[1].date, '2026-12-15');
+  assert.equal(swapped.weeks[0].workouts[4].type, 'Descanso');
+  assert.equal(swapped.weeks[0].workouts[4].date, '2026-12-18');
+  assert.equal(resolveWorkoutDate(swapped, 0, 1), '2026-12-15');
+
+  const portalTue = selectPortalSchedule(swapped, '2026-12-15');
+  assert.equal(portalTue.todayWorkout?.workout.type, 'Rodagem');
+  const activities = getTrainingActivities(swapped);
+  assert.equal(activities.find((a) => a.type === 'Rodagem')?.date, '2026-12-15');
+
+  // Path 2: Direct coach workoutDate edit via buildAuthoritativeWorkoutPlanUpdate
+  const direct = buildAuthoritativeWorkoutPlanUpdate({
+    fallbackPlan: plan,
+    weekIndex: 0,
+    dayIndex: 4,
+    isCoach: true,
+    patch: {
+      completed: false,
+      feedback: '',
+      workoutDate: '2026-12-15',
+    },
+  });
+  assert.equal(direct.planForUi.weeks[0].workouts[1].type, 'Rodagem');
+  assert.equal(direct.planForUi.weeks[0].workouts[1].day, 'Terça-feira');
+  assert.equal(direct.planForUi.weeks[0].workouts[1].date, '2026-12-15');
+  assert.equal(direct.planForUi.weeks[0].workouts[4].type, 'Descanso');
+  assert.equal(direct.planForUi.weeks[0].workouts[4].date, '2026-12-18');
+});
+
+test('swapWorkoutsInPlan moves workouts by explicit date inside imported non-7-day weeks and keeps chronological order', async () => {
+  const { findWorkoutSlotForDate } = await import('../utils/planSchedule');
+
+  const importedPlan: AthletePlan = {
+    startDate: '2026-12-14',
+    weeks: [
+      {
+        id: 'import-w1',
+        weekNumber: 1,
+        phase: 'Base',
+        totalVolume: 16,
+        isVisible: true,
+        workouts: [
+          makeWorkout(2, { date: '2026-12-16', type: 'Intervalado', distance: 6 }),
+          makeWorkout(4, { date: '2026-12-18', type: 'Rodagem', distance: 6 }),
+          makeWorkout(5, { date: '2026-12-19', type: 'Longão', distance: 4 }),
+        ],
+      },
+    ],
+  };
+
+  // Target Tuesday 2026-12-15 does not exist in the 3-item imported week
+  const slot = findWorkoutSlotForDate(importedPlan, '2026-12-15');
+  assert.equal(slot, null);
+
+  const moved = swapWorkoutsInPlan(importedPlan, 0, 1, 0, 1, '2026-12-15');
+  assert.equal(moved.weeks[0].workouts[0].type, 'Rodagem');
+  assert.equal(moved.weeks[0].workouts[0].day, 'Terça-feira');
+  assert.equal(moved.weeks[0].workouts[0].date, '2026-12-15');
+  assert.equal(moved.weeks[0].workouts[1].date, '2026-12-16');
+  assert.equal(moved.weeks[0].workouts[2].date, '2026-12-19');
+  assert.equal(moved.weeks[0].totalVolume, 16);
+});
+

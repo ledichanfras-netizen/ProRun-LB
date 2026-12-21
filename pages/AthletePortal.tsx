@@ -5,6 +5,7 @@ import {PortalScheduleStatus} from '../components/PortalScheduleStatus';
 import { formatDistance, formatDistanceInput } from '../utils/formatDistance';
 import { RunRouteDetails } from '../components/RunRouteDetails';
 import { activityDistance, freeRunsInWeek, getActivityWeeks, getTrainingActivities, weekStart } from '../utils/trainingActivities';
+import { findWorkoutSlotForDate, resolveWeekCalendarStart, resolveWorkoutDate } from '../utils/planSchedule';
 import {MenstrualReadinessFields,MenstrualReadinessSummary} from '../components/MenstrualReadiness';
 import {normalizeMenstrualReadiness,type MenstrualReadiness,type MenstrualPhase} from '../utils/menstrualReadiness';
 import { computeConsistencyGoals } from '../utils/athleteInsights';
@@ -670,12 +671,19 @@ const AthletePortal: React.FC = () => {
 
   const {todayWorkout,tomorrowWorkout,yesterdayWorkout,currentWeek,latestCompleted,state:scheduleState}=useMemo(()=>selectPortalSchedule(athletePlan,calendarToday),[athletePlan,calendarToday]);
 
-  const progressWeekDate = currentWeek?.calendarStartDate || (currentWeek && athletePlan?.startDate
-    ? getWorkoutDateString(athletePlan.startDate, allWeeks.indexOf(currentWeek), 0) : getTodayDateString());
+  const progressWeekDate = (currentWeek ? resolveWeekCalendarStart(athletePlan, allWeeks.indexOf(currentWeek)) : null) ||
+    currentWeek?.calendarStartDate ||
+    (currentWeek && athletePlan?.startDate
+      ? getWorkoutDateString(athletePlan.startDate, allWeeks.indexOf(currentWeek), 0)
+      : getTodayDateString());
+  const progressWeekStart = weekStart(progressWeekDate);
   const weeklyFreeRuns = freeRunsInWeek(athletePlan, progressWeekDate);
+  const progressWeekPlanned = activities.filter(
+    (a) => !a.isFreeRun && a.visible && a.type !== 'Descanso' && weekStart(a.date) === progressWeekStart
+  );
   const weeklyProgress = {
-    completed: (currentWeek?.workouts.filter((w: any) => w.completed && w.type !== 'Descanso').length || 0) + weeklyFreeRuns.length,
-    total: (currentWeek?.workouts.filter((w: any) => w.type !== 'Descanso').length || 0) + weeklyFreeRuns.length
+    completed: progressWeekPlanned.filter((a) => a.completed).length + weeklyFreeRuns.length,
+    total: progressWeekPlanned.length + weeklyFreeRuns.length
   };
   const consistencyGoals = computeConsistencyGoals(activeAthlete, athletePlan, calendarToday);
 
@@ -1145,16 +1153,17 @@ const AthletePortal: React.FC = () => {
     setAthleteRescheduling({ weekIndex: wIdx, dayIndex: dIdx, workout });
     setAthleteRescheduleWeek(wIdx);
     setAthleteRescheduleDay(dIdx);
-    if (athletePlan?.startDate) {
-      setAthleteRescheduleDate(getWorkoutDateString(athletePlan.startDate, wIdx, dIdx));
-    } else {
-      setAthleteRescheduleDate(getTodayDateString());
-    }
+    const resolved = resolveWorkoutDate(athletePlan, wIdx, dIdx);
+    setAthleteRescheduleDate(resolved || workout?.date || getTodayDateString());
   };
 
   const handleAthleteDateChange = (newDateStr: string) => {
     setAthleteRescheduleDate(newDateStr);
-    if (athletePlan?.startDate && athletePlan.weeks?.length) {
+    const matchedSlot = findWorkoutSlotForDate(athletePlan, newDateStr);
+    if (matchedSlot) {
+      setAthleteRescheduleWeek(matchedSlot.weekIndex);
+      setAthleteRescheduleDay(matchedSlot.dayIndex);
+    } else if (athletePlan?.startDate && athletePlan.weeks?.length) {
       const { weekIndex, dayIndex } = getWorkoutIndicesFromDate(athletePlan.startDate, newDateStr, athletePlan.weeks.length);
       setAthleteRescheduleWeek(weekIndex);
       setAthleteRescheduleDay(dayIndex);
@@ -2994,13 +3003,27 @@ const AthletePortal: React.FC = () => {
             const isToday = i === currentDayIndex;
             const dayDate = getWorkoutDateString(progressWeekDate, 0, i);
             const freeToday = weeklyFreeRuns.filter(run => run.date === dayDate);
-            const prescribed = currentWeek?.workouts[i];
+            const dayPlanned = activities.filter(a => !a.isFreeRun && a.visible && a.date === dayDate);
+            const prescribed =
+              dayPlanned.find(a => a.type !== 'Descanso') ||
+              dayPlanned[0] ||
+              (currentWeek?.workouts.length === 7 && !currentWeek.workouts[i]?.date ? currentWeek.workouts[i] : undefined);
             const workout = freeToday.length && (!prescribed || prescribed.type === 'Descanso') ? freeToday[0] : prescribed;
-            const displayedKm = freeToday.reduce((sum, run) => sum + activityDistance(run), 0) + (prescribed?.completed ? activityDistance(prescribed) : (freeToday.length ? 0 : prescribed?.distance || 0));
+            const plannedDayKm = dayPlanned.reduce((sum, a) => sum + (Number(a.distance) || 0), 0);
+            const completedDayKm = dayPlanned.filter(a => a.completed).reduce((sum, a) => sum + activityDistance(a), 0);
+            const displayedKm =
+              freeToday.reduce((sum, run) => sum + activityDistance(run), 0) +
+              (completedDayKm > 0 ? completedDayKm : (freeToday.length ? 0 : (prescribed?.completed ? activityDistance(prescribed) : (plannedDayKm || prescribed?.distance || 0))));
             const theme = getWorkoutTypeTheme(workout?.type);
-            const isCompleted = Boolean(workout?.completed) || freeToday.length > 0;
+            const isCompleted = dayPlanned.some(a => a.completed && a.type !== 'Descanso') || Boolean(workout?.completed) || freeToday.length > 0;
             const isRest = (workout?.type === 'Descanso' || !workout?.type) && !freeToday.length;
             const originalWeekIndex = allWeeks.findIndex(p => p.weekNumber === currentWeek?.weekNumber);
+            const targetWeekIndex = prescribed && 'weekIndex' in prescribed && typeof (prescribed as any).weekIndex === 'number'
+              ? (prescribed as any).weekIndex
+              : originalWeekIndex;
+            const targetDayIndex = prescribed && 'dayIndex' in prescribed && typeof (prescribed as any).dayIndex === 'number'
+              ? (prescribed as any).dayIndex
+              : i;
             const weekdaysFull = ['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado', 'Domingo'];
 
             return (
@@ -3008,9 +3031,11 @@ const AthletePortal: React.FC = () => {
                 key={i}
                 type="button"
                 onClick={() => {
-                  if (prescribed && workout === prescribed && originalWeekIndex >= 0) {
-                    setSelectedDayPerWeek(prev => ({ ...prev, [currentWeek.weekNumber]: i }));
-                    openWorkoutModal(originalWeekIndex, i, workout);
+                  if (prescribed && workout === prescribed && targetWeekIndex >= 0) {
+                    if (currentWeek) {
+                      setSelectedDayPerWeek(prev => ({ ...prev, [currentWeek.weekNumber]: i }));
+                    }
+                    openWorkoutModal(targetWeekIndex, targetDayIndex, workout);
                   }
                 }}
                 className={`flex flex-col items-center gap-2 p-1 rounded-2xl transition-all group relative cursor-pointer ${
@@ -3100,11 +3125,17 @@ const AthletePortal: React.FC = () => {
           {visibleWeeks.slice().reverse().map((week, wIdx) => {
              const originalWeekIndex = allWeeks.findIndex(p => p.weekNumber === week.weekNumber);
              const isCurrentWeek = currentWeek?.weekNumber === week.weekNumber;
-             const weekPlannedKm = (week.workouts || []).reduce((acc: number, curr: any) => {
+             const weekCalendarStart = resolveWeekCalendarStart(athletePlan, originalWeekIndex);
+             const weekActivities = weekCalendarStart
+               ? (activityWeeks.find(item => item.weekStart === weekStart(weekCalendarStart))?.workouts || [])
+               : week.workouts;
+             const plannedWeekActivities = weekCalendarStart
+               ? weekActivities.filter((curr: any) => !curr.isFreeRun)
+               : week.workouts;
+             const weekPlannedKm = (plannedWeekActivities || []).reduce((acc: number, curr: any) => {
                const d = Number(curr.distance) || 0;
                return acc + (isNaN(d) ? 0 : d);
              }, 0);
-             const weekActivities = activityWeeks.find(item => item.weekStart === weekStart(week.calendarStartDate||getWorkoutDateString(athletePlan?.startDate || getTodayDateString(), originalWeekIndex, 0)))?.workouts || week.workouts;
              const weekRealKm = (weekActivities || []).reduce((acc: number, curr: any) => {
                if (curr.completed) {
                  const d = curr.actualDistance !== undefined && curr.actualDistance !== null && curr.actualDistance !== ''
@@ -3118,6 +3149,28 @@ const AthletePortal: React.FC = () => {
              const formattedPlannedKm = Math.round(weekPlannedKm * 10) / 10;
              const completionPct = formattedPlannedKm > 0 ? Math.min(100, Math.round((formattedRealKm / formattedPlannedKm) * 100)) : 0;
 
+             const calendarSlots = weekCalendarStart
+               ? [0, 1, 2, 3, 4, 5, 6].map((slotIdx) => {
+                   const slotDate = getWorkoutDateString(weekCalendarStart, 0, slotIdx);
+                   const slotPlanned = (plannedWeekActivities || []).filter((a: any) => a.date === slotDate);
+                   const slotWorkout =
+                     slotPlanned.find((a: any) => a.type !== 'Descanso') ||
+                     slotPlanned[0] ||
+                     (week.workouts.length === 7 && !week.workouts[slotIdx]?.date ? week.workouts[slotIdx] : { type: 'Descanso', distance: 0, date: slotDate });
+                   const openWIdx = slotWorkout && typeof (slotWorkout as any).weekIndex === 'number' ? (slotWorkout as any).weekIndex : originalWeekIndex;
+                   const openDIdx = slotWorkout && typeof (slotWorkout as any).dayIndex === 'number' ? (slotWorkout as any).dayIndex : slotIdx;
+                   const canOpen = slotPlanned.length > 0 || (week.workouts.length === 7 && !week.workouts[slotIdx]?.date);
+                   return { slotIdx, slotDate, workout: slotWorkout, openWIdx, openDIdx, canOpen };
+                 })
+               : week.workouts.map((workout: any, slotIdx: number) => ({
+                   slotIdx,
+                   slotDate: workout?.date || '',
+                   workout,
+                   openWIdx: originalWeekIndex,
+                   openDIdx: slotIdx,
+                   canOpen: true,
+                 }));
+
              return (
                <div key={wIdx} className={`rounded-[2rem] p-6 border transition-all ${isCurrentWeek ? 'bg-white border-emerald-500 shadow-lg shadow-emerald-500/5 ring-4 ring-emerald-500/5' : 'bg-slate-50 border-slate-100'}`}>
                   <div className="flex justify-between items-center flex-wrap gap-2 mb-4">
@@ -3126,9 +3179,9 @@ const AthletePortal: React.FC = () => {
                         <span className={`text-[10px] font-black uppercase italic ${isCurrentWeek ? 'text-emerald-600' : 'text-slate-500'}`}>Semana {week.weekNumber}</span>
                         {isCurrentWeek && <span className="bg-emerald-500 text-white text-[7px] font-black px-2 py-0.5 rounded-full uppercase italic">Atual</span>}
                       </div>
-                      {athletePlan?.startDate && (
+                      {weekCalendarStart && (
                         <span className="text-[8px] text-slate-400 font-extrabold uppercase bg-slate-100 border border-slate-200/50 px-1.5 py-0.5 rounded-md italic">
-                          📅 {formatWeekDateRange(week.calendarStartDate||athletePlan.startDate, week.calendarStartDate?0:originalWeekIndex)}
+                          📅 {formatWeekDateRange(weekCalendarStart, 0)}
                         </span>
                       )}
                     </div>
@@ -3151,7 +3204,7 @@ const AthletePortal: React.FC = () => {
                     </div>
                   </div>
                   <div className="grid grid-cols-7 gap-1.5 md:gap-2 mb-4">
-                    {week.workouts.map((workout, dIdx) => {
+                    {calendarSlots.map(({ slotIdx: dIdx, workout, openWIdx, openDIdx, canOpen }) => {
                       const theme = getWorkoutTypeTheme(workout.type);
                       const isCompleted = Boolean(workout.completed);
                       const isRest = workout.type === 'Descanso' || !workout.type;
@@ -3162,7 +3215,9 @@ const AthletePortal: React.FC = () => {
                           type="button"
                           onClick={() => {
                             setSelectedDayPerWeek(prev => ({ ...prev, [week.weekNumber]: dIdx }));
-                            openWorkoutModal(originalWeekIndex, dIdx, workout);
+                            if (canOpen) {
+                              openWorkoutModal(openWIdx, openDIdx, workout);
+                            }
                           }}
                           className={`aspect-square rounded-xl flex flex-col items-center justify-center transition-all border-2 cursor-pointer ${
                             isCompleted 
@@ -3197,17 +3252,19 @@ const AthletePortal: React.FC = () => {
                   {/* NOVO: Detalhe interativo do Dia Selecionado / Quilometragem & Descrição */}
                   {(() => {
                     const selDayIdx = selectedDayPerWeek[week.weekNumber] !== undefined ? selectedDayPerWeek[week.weekNumber] : 0;
-                    const wk = week.workouts[selDayIdx];
+                    const selectedSlot = calendarSlots[selDayIdx] || calendarSlots[0];
+                    const wk = selectedSlot?.workout;
                     if (!wk) return null;
                     const weekdaysFull = ['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado', 'Domingo'];
+                    const displayDate = selectedSlot?.slotDate || wk.date || '';
                     return (
                       <div className="mb-4 p-4 bg-white rounded-2xl border border-slate-100/80 space-y-2 shadow-sm animate-fade-in">
                         <div className="flex justify-between items-center flex-wrap gap-2">
                           <div className="flex items-center gap-1.5">
-                            <span className="text-[9px] font-black uppercase text-slate-400">{weekdaysFull[selDayIdx]}</span>
-                            {athletePlan?.startDate && (
+                            <span className="text-[9px] font-black uppercase text-slate-400">{weekdaysFull[selectedSlot.slotIdx]}</span>
+                            {displayDate && (
                               <span className="text-[8px] font-extrabold italic bg-emerald-50 text-emerald-600 border border-emerald-100/50 px-1.5 py-0.5 rounded-md">
-                                {formatWorkoutDateShort(getWorkoutDate(athletePlan.startDate, originalWeekIndex, selDayIdx))}
+                                {formatWorkoutDateShort(parseDateString(displayDate))}
                               </span>
                             )}
                           </div>
@@ -3271,117 +3328,161 @@ const AthletePortal: React.FC = () => {
       </div>
 
       {/* Seção de Evolução */}
-      <div className={`rounded-[2rem] p-6 sm:p-8 border shadow-sm transition-all ${
-        isLight ? 'bg-white border-slate-100' : 'bg-slate-900 border-slate-800'
-      }`}>
-        <h3 className={`font-black text-sm uppercase italic tracking-tighter mb-8 flex items-center gap-2 ${
-          isLight ? 'text-slate-800' : 'text-white'
-        }`}>
-          <TrendingUp className="text-emerald-500 w-5 h-5" /> Sua Evolução Semanal
-        </h3>
-        
-        <div className="min-h-[260px] w-full" style={{ height: 260, width: '100%', minWidth: 0 }}>
-          <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-            <BarChart 
-              data={activityWeeks.map(w => {
-                const planned = (w.workouts || []).reduce((acc: number, curr: any) => acc + (Number(curr.distance) || 0), 0);
-                const real = (w.workouts || []).reduce((acc: number, curr: any) => {
-                  if (curr.completed) {
-                    const d = curr.actualDistance !== undefined && curr.actualDistance !== null && curr.actualDistance !== ''
-                      ? Number(String(curr.actualDistance).replace(',', '.'))
-                      : (Number(curr.distance) || 0);
-                    return acc + (isNaN(d) ? 0 : d);
-                  }
-                  return acc;
-                }, 0);
-                const kmReal = Math.round(real * 10) / 10;
-                const kmPlanejado = Math.round(planned * 10) / 10;
-                return { 
-                  name: `S${w.weekNumber}`, 
-                  km: kmReal > 0 ? kmReal : kmPlanejado,
-                  kmReal,
-                  kmPlanejado,
-                  load: Math.round((kmReal > 0 ? kmReal : kmPlanejado) * 10) 
-                };
-              })}
-              margin={{ top: 30, right: 10, left: 0, bottom: 5 }}
-            >
-              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={isLight ? '#e2e8f0' : '#1e293b'} />
-              <XAxis 
-                dataKey="name" 
-                axisLine={false} 
-                tickLine={false} 
-                tick={{ fill: isLight ? '#1e293b' : '#f8fafc', fontSize: 11, fontWeight: 900 }} 
-              />
-              <YAxis hide />
-              <Tooltip 
-                cursor={{ fill: isLight ? '#f1f5f9' : 'rgba(255, 255, 255, 0.06)', radius: 8 }}
-                contentStyle={{ 
-                  backgroundColor: isLight ? '#ffffff' : '#0f172a',
-                  borderRadius: '1rem', 
-                  border: isLight ? '1px solid #e2e8f0' : '1px solid #334155', 
-                  boxShadow: '0 10px 15px -3px rgb(0 0 0 / 0.25)', 
-                  fontSize: '11px', 
-                  fontWeight: 'bold',
-                  color: isLight ? '#0f172a' : '#f8fafc'
-                }}
-                labelStyle={{ color: isLight ? '#0f172a' : '#ffffff', fontWeight: 900, marginBottom: '4px' }}
-                itemStyle={{ color: isLight ? '#059669' : '#34d399', fontWeight: 800 }}
-                formatter={(value: any, name: any, item: any) => [
-                  item.payload.kmReal > 0 
-                    ? `${item.payload.kmReal} KM Real (${item.payload.kmPlanejado} KM Planejado)` 
-                    : `${item.payload.kmPlanejado} KM Planejado`, 
-                  'Volume'
-                ]}
-              />
-              <Bar dataKey="km" radius={[8, 8, 0, 0]} barSize={28} >
-                 {activityWeeks.map((w, idx) => {
-                   const real = (w.workouts || []).reduce((acc: number, curr: any) => {
-                     if (curr.completed) {
-                       const d = curr.actualDistance !== undefined && curr.actualDistance !== null && curr.actualDistance !== ''
-                         ? Number(String(curr.actualDistance).replace(',', '.'))
-                         : (Number(curr.distance) || 0);
-                       return acc + (isNaN(d) ? 0 : d);
-                     }
-                     return acc;
-                   }, 0);
-                   return (
-                     <Cell
-                       key={`week-bar-${w.id || idx}`}
-                       fill={real > 0 ? 'url(#barGradient)' : isLight ? '#cbd5e1' : '#334155'}
-                     />
-                   );
-                 })}
-                 <LabelList 
-                   dataKey="km" 
-                   position="top" 
-                   style={{ fill: isLight ? '#047857' : '#34d399', fontSize: '11px', fontWeight: '900' }} 
-                   offset={12} 
-                 />
-                 <defs>
-                    <linearGradient id="barGradient" x1="0" y1="0" x2="0" y2="1">
+      {(() => {
+        const weeklyEvolutionData = activityWeeks.map(w => {
+          const planned = (w.workouts || []).reduce((acc: number, curr: any) => acc + (Number(curr.distance) || 0), 0);
+          const real = (w.workouts || []).reduce((acc: number, curr: any) => {
+            if (curr.completed) {
+              const d = curr.actualDistance !== undefined && curr.actualDistance !== null && curr.actualDistance !== ''
+                ? Number(String(curr.actualDistance).replace(',', '.'))
+                : (Number(curr.distance) || 0);
+              return acc + (isNaN(d) ? 0 : d);
+            }
+            return acc;
+          }, 0);
+          const kmReal = Math.round(real * 10) / 10;
+          const kmPlanejado = Math.round(planned * 10) / 10;
+          return {
+            name: `S${w.weekNumber}`,
+            kmReal,
+            kmPlanejado,
+            pct: kmPlanejado > 0 ? Math.round((kmReal / kmPlanejado) * 100) : null,
+          };
+        });
+        const evolutionBarSize = weeklyEvolutionData.length <= 3 ? 28 : weeklyEvolutionData.length <= 6 ? 20 : weeklyEvolutionData.length <= 10 ? 14 : 10;
+
+        return (
+          <div className={`rounded-[2rem] p-6 sm:p-8 border shadow-sm transition-all ${
+            isLight ? 'bg-white border-slate-100' : 'bg-slate-900 border-slate-800'
+          }`}>
+            <h3 className={`font-black text-sm uppercase italic tracking-tighter mb-6 flex items-center gap-2 ${
+              isLight ? 'text-slate-800' : 'text-white'
+            }`}>
+              <TrendingUp className="text-emerald-500 w-5 h-5" /> Sua Evolução Semanal
+            </h3>
+
+            <div className="min-h-[260px] w-full" style={{ height: 260, width: '100%', minWidth: 0 }}>
+              <ResponsiveContainer width="100%" height="100%" minWidth={0}>
+                <BarChart
+                  data={weeklyEvolutionData}
+                  margin={{ top: 28, right: 12, left: 12, bottom: 5 }}
+                  barGap={6}
+                  barCategoryGap="24%"
+                >
+                  <defs>
+                    <linearGradient id="weeklyRealGradient" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0%" stopColor="#10b981" />
                       <stop offset="100%" stopColor="#059669" />
                     </linearGradient>
+                    <linearGradient id="weeklyPlannedGradientLight" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#94a3b8" />
+                      <stop offset="100%" stopColor="#cbd5e1" />
+                    </linearGradient>
+                    <linearGradient id="weeklyPlannedGradientDark" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stopColor="#64748b" />
+                      <stop offset="100%" stopColor="#475569" />
+                    </linearGradient>
                   </defs>
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-        
-        <div className={`flex flex-wrap items-center justify-center gap-4 text-[11px] font-bold mt-5 ${
-          isLight ? 'text-slate-600' : 'text-slate-300'
-        }`}>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-3 h-3 rounded-sm bg-emerald-500 inline-block" aria-hidden="true" />
-            Executado (km reais)
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className={`w-3 h-3 rounded-sm inline-block ${isLight ? 'bg-slate-300' : 'bg-slate-700'}`} aria-hidden="true" />
-            Planejado (semana futura / pendente)
-          </span>
-        </div>
-      </div>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={isLight ? '#e2e8f0' : '#1e293b'} />
+                  <XAxis
+                    dataKey="name"
+                    axisLine={false}
+                    tickLine={false}
+                    tick={{ fill: isLight ? '#1e293b' : '#f8fafc', fontSize: 11, fontWeight: 900 }}
+                  />
+                  <YAxis hide domain={[0, (dataMax: number) => Math.max(5, Math.ceil(dataMax * 1.15))]} />
+                  <Tooltip
+                    cursor={{ fill: isLight ? 'rgba(241, 245, 249, 0.8)' : 'rgba(255, 255, 255, 0.05)', radius: 8 }}
+                    content={({ active, payload, label }) => {
+                      if (!active || !payload?.length) return null;
+                      const row = payload[0]?.payload;
+                      return (
+                        <div className={`rounded-2xl border px-3.5 py-2.5 shadow-lg text-[11px] font-bold space-y-1 ${
+                          isLight
+                            ? 'bg-white border-slate-200 text-slate-900'
+                            : 'bg-slate-950 border-slate-700 text-slate-100'
+                        }`}>
+                          <p className="font-black text-xs mb-1">{label}</p>
+                          <p className={`flex items-center justify-between gap-4 ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className={`w-2.5 h-2.5 rounded-sm ${isLight ? 'bg-slate-400' : 'bg-slate-500'}`} />
+                              Planejado
+                            </span>
+                            <span className="font-black tabular-nums">{row.kmPlanejado} KM</span>
+                          </p>
+                          <p className={`flex items-center justify-between gap-4 ${isLight ? 'text-emerald-700' : 'text-emerald-400'}`}>
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" />
+                              Executado
+                            </span>
+                            <span className="font-black tabular-nums">{row.kmReal} KM</span>
+                          </p>
+                          {row.pct !== null && (
+                            <p className={`pt-1 mt-1 border-t flex items-center justify-between gap-4 text-[10px] ${
+                              isLight ? 'border-slate-100 text-slate-500' : 'border-slate-800 text-slate-400'
+                            }`}>
+                              <span>Cumprimento</span>
+                              <span className={`font-black tabular-nums ${isLight ? 'text-slate-800' : 'text-white'}`}>{row.pct}%</span>
+                            </p>
+                          )}
+                        </div>
+                      );
+                    }}
+                  />
+                  <Bar
+                    dataKey="kmPlanejado"
+                    name="Planejado"
+                    fill={isLight ? 'url(#weeklyPlannedGradientLight)' : 'url(#weeklyPlannedGradientDark)'}
+                    stroke={isLight ? '#64748b' : '#94a3b8'}
+                    strokeOpacity={isLight ? 0.35 : 0.45}
+                    strokeWidth={1}
+                    radius={[8, 8, 0, 0]}
+                    barSize={evolutionBarSize}
+                  >
+                    <LabelList
+                      dataKey="kmPlanejado"
+                      position="top"
+                      formatter={(val: any) => (Number(val) > 0 ? String(val) : '')}
+                      style={{ fill: isLight ? '#475569' : '#cbd5e1', fontSize: '11px', fontWeight: '900' }}
+                      offset={8}
+                    />
+                  </Bar>
+                  <Bar
+                    dataKey="kmReal"
+                    name="Executado"
+                    fill="url(#weeklyRealGradient)"
+                    radius={[8, 8, 0, 0]}
+                    barSize={evolutionBarSize}
+                  >
+                    <LabelList
+                      dataKey="kmReal"
+                      position="top"
+                      formatter={(val: any) => (Number(val) > 0 ? String(val) : '')}
+                      style={{ fill: isLight ? '#047857' : '#34d399', fontSize: '11px', fontWeight: '900' }}
+                      offset={8}
+                    />
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+
+            <div className={`flex flex-wrap items-center justify-center gap-5 text-[11px] font-bold mt-5 ${
+              isLight ? 'text-slate-600' : 'text-slate-300'
+            }`}>
+              <span className="inline-flex items-center gap-1.5">
+                <span className={`w-3 h-3 rounded-sm inline-block border ${
+                  isLight ? 'bg-slate-400 border-slate-500/40' : 'bg-slate-500 border-slate-400/50'
+                }`} aria-hidden="true" />
+                Planejado (km previstos)
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-3 h-3 rounded-sm bg-emerald-500 inline-block" aria-hidden="true" />
+                Executado (km reais)
+              </span>
+            </div>
+          </div>
+        );
+      })()}
 
       {activeAthlete?.gender==='female'&&<MenstrualReadinessSummary value={activeAthlete.lastReadiness||{}} date={activeAthlete.lastReadiness?.date} showEmpty/>}
 
@@ -6144,12 +6245,18 @@ const AthletePortal: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {diasSemanaFull.map((dayName, dIdx) => {
                     const targetWeekData = athletePlan.weeks[athleteRescheduleWeek];
-                    const targetDayWorkout = targetWeekData?.workouts[dIdx];
+                    const targetWeekStart = resolveWeekCalendarStart(athletePlan, athleteRescheduleWeek);
+                    const slotDateIso = targetWeekStart ? getWorkoutDateString(targetWeekStart, 0, dIdx) : '';
+                    const matchedByDate = slotDateIso
+                      ? targetWeekData?.workouts?.find((w: any) => w?.date === slotDateIso)
+                      : undefined;
+                    const targetDayWorkout = matchedByDate || (targetWeekData?.workouts?.length === 7 ? targetWeekData.workouts[dIdx] : undefined);
+                    const originDateIso = resolveWorkoutDate(athletePlan, athleteRescheduling.weekIndex, athleteRescheduling.dayIndex);
                     const isSelected = athleteRescheduleDay === dIdx;
-                    const isOrigin = athleteRescheduling.weekIndex === athleteRescheduleWeek && athleteRescheduling.dayIndex === dIdx;
-                    const dayFormatted = athletePlan.startDate
-                      ? formatWorkoutDateShort(getWorkoutDate(athletePlan.startDate, athleteRescheduleWeek, dIdx))
-                      : '';
+                    const isOrigin = slotDateIso && originDateIso
+                      ? slotDateIso === originDateIso
+                      : athleteRescheduling.weekIndex === athleteRescheduleWeek && athleteRescheduling.dayIndex === dIdx;
+                    const dayFormatted = slotDateIso ? formatWorkoutDateShort(parseDateString(slotDateIso)) : '';
 
                     return (
                       <button
@@ -6157,8 +6264,8 @@ const AthletePortal: React.FC = () => {
                         type="button"
                         onClick={() => {
                           setAthleteRescheduleDay(dIdx);
-                          if (athletePlan.startDate) {
-                            setAthleteRescheduleDate(getWorkoutDateString(athletePlan.startDate, athleteRescheduleWeek, dIdx));
+                          if (slotDateIso) {
+                            setAthleteRescheduleDate(slotDateIso);
                           }
                         }}
                         className={`p-3 rounded-2xl border text-left transition-all flex flex-col gap-1 cursor-pointer ${
@@ -6196,7 +6303,7 @@ const AthletePortal: React.FC = () => {
                           isLight ? 'text-slate-600' : 'text-slate-300'
                         }`}>
                           {targetDayWorkout?.type || 'Descanso'}
-                          {(targetDayWorkout?.distance || 0) > 0 && ` • ${formatDistance(targetDayWorkout.distance)} km`}
+                          {(targetDayWorkout?.distance || 0) > 0 && ` • ${formatDistance(targetDayWorkout?.distance)} km`}
                         </div>
                       </button>
                     );
@@ -6233,7 +6340,7 @@ const AthletePortal: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={isReschedulingSaving || (athleteRescheduling.weekIndex === athleteRescheduleWeek && athleteRescheduling.dayIndex === athleteRescheduleDay)}
+                disabled={isReschedulingSaving || (athleteRescheduling.weekIndex === athleteRescheduleWeek && athleteRescheduling.dayIndex === athleteRescheduleDay && athleteRescheduleDate === (resolveWorkoutDate(athletePlan, athleteRescheduling.weekIndex, athleteRescheduling.dayIndex) || athleteRescheduleDate))}
                 onClick={handleConfirmAthleteReschedule}
                 className="px-6 py-2.5 bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:pointer-events-none text-slate-950 font-black text-xs uppercase italic tracking-wider rounded-xl transition-all shadow-lg shadow-emerald-500/20 flex items-center gap-2 cursor-pointer"
               >

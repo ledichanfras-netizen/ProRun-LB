@@ -79,7 +79,7 @@ export const AthleteSelectorModal:React.FC<AthleteSelectorModalProps>=({isOpen,o
        <div className="w-11 h-11 shrink-0 rounded-xl overflow-hidden bg-emerald-500/15 text-emerald-300"><AthletePhoto name={athlete.name} src={athlete.profilePhoto} className="w-full h-full"/></div>
        <div className="flex-1 min-w-0">
         <span className="block text-sm font-black uppercase italic text-white truncate" title={athlete.name}>{athlete.name}</span>
-        <span className="block text-xs text-slate-400 truncate">{athlete.experience}{selected?' · Em foco':''}</span>
+        <span className="block text-xs text-slate-400 truncate">{athlete.experience||'Nível não informado'}{selected?' · Em foco':''}</span>
         <span className="block text-xs text-emerald-400 truncate mt-1" title={plan?.specificGoal||undefined}>{plan?.weeks?.length?`${plan.specificGoal||'Ciclo ativo'} · ${plan.weeks.length} sem`:'Sem ciclo ativo'}</span>
        </div>
        {selected?<CheckCircle size={21} className="text-emerald-400 shrink-0"/>:<ArrowRight size={20} className="text-slate-400 shrink-0"/>}

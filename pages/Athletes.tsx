@@ -54,6 +54,8 @@ const Athletes: React.FC = () => {
     id: null,
     name: '',
   });
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   useEffect(() => {
     const param = new URLSearchParams(location.search).get('filter') || (location.state as any)?.filter;
@@ -111,13 +113,21 @@ const Athletes: React.FC = () => {
 
   const confirmDelete = (e: React.MouseEvent, id: string, name: string) => {
     e.stopPropagation();
+    setDeleteError(null);
     setDeleteModal({ isOpen: true, id, name });
   };
 
   const executeDelete = async () => {
-    if (deleteModal.id) {
+    if (!deleteModal.id || isDeleting) return;
+    setIsDeleting(true);
+    setDeleteError(null);
+    try {
       await deleteAthlete(deleteModal.id);
       setDeleteModal({ isOpen: false, id: null, name: '' });
+    } catch (err: any) {
+      setDeleteError(err?.message || 'Não foi possível excluir o atleta no banco de dados.');
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -155,12 +165,28 @@ const Athletes: React.FC = () => {
               </h2>
             </div>
             <p className={`text-sm mb-2 ${muted}`}>Você está prestes a remover permanentemente do elenco:</p>
-            <p className="font-black text-lg uppercase italic tracking-tight mb-6">{deleteModal.name}</p>
+            <p className="font-black text-lg uppercase italic tracking-tight mb-4">{deleteModal.name}</p>
+            {deleteError && (
+              <div
+                role="alert"
+                className={`mb-5 p-3.5 rounded-2xl border text-xs font-semibold leading-relaxed ${
+                  isLight
+                    ? 'bg-red-50 border-red-200 text-red-700'
+                    : 'bg-red-950/40 border-red-500/40 text-red-200'
+                }`}
+              >
+                {deleteError}
+              </div>
+            )}
             <div className="flex gap-3 justify-end">
               <button
                 type="button"
-                onClick={() => setDeleteModal({ isOpen: false, id: null, name: '' })}
-                className={`min-h-[44px] px-5 py-2.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                disabled={isDeleting}
+                onClick={() => {
+                  setDeleteError(null);
+                  setDeleteModal({ isOpen: false, id: null, name: '' });
+                }}
+                className={`min-h-[44px] px-5 py-2.5 rounded-xl border text-xs font-bold cursor-pointer disabled:opacity-50 ${
                   isLight ? 'border-slate-200 text-slate-600 hover:bg-slate-100' : 'border-slate-700 text-slate-300 hover:bg-slate-800'
                 }`}
               >
@@ -168,10 +194,11 @@ const Athletes: React.FC = () => {
               </button>
               <button
                 type="button"
+                disabled={isDeleting}
                 onClick={() => void executeDelete()}
-                className="min-h-[44px] px-5 py-2.5 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer"
+                className="min-h-[44px] px-5 py-2.5 bg-red-600 hover:bg-red-500 text-white rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-60"
               >
-                <Trash2 className="w-4 h-4" /> Confirmar exclusão
+                <Trash2 className="w-4 h-4" /> {isDeleting ? 'Excluindo...' : 'Confirmar exclusão'}
               </button>
             </div>
           </div>
@@ -212,7 +239,7 @@ const Athletes: React.FC = () => {
               </div>
               <p className="font-black text-base uppercase italic tracking-tight truncate">{focusedItem.athlete.name}</p>
               <p className={`text-xs truncate ${muted}`}>
-                {focusedItem.athlete.experience}
+                {focusedItem.athlete.experience || 'Nível não informado'}
                 <span aria-hidden="true"> · </span>
                 {focusedItem.planStatusLabel}
                 {focusedItem.goalLabel ? (
@@ -507,7 +534,7 @@ const Athletes: React.FC = () => {
                       {item.adherenceRate !== null ? `${item.adherenceRate}% adesão` : 'Sem treinos publicados'}
                     </span>
                     <span aria-hidden="true" className={muted}>·</span>
-                    <span className={muted}>Índice {athlete.metrics.vdot || '--'}</span>
+                    <span className={muted}>Índice {athlete.metrics?.vdot || '--'}</span>
                   </div>
 
                   {item.latestCompleted && (
@@ -530,10 +557,13 @@ const Athletes: React.FC = () => {
                     <div className="relative">
                       <select
                         aria-label={`Nível técnico de ${athlete.name}`}
-                        value={athlete.experience}
-                        onChange={(e) => handleLevelChange(athlete.id, e.target.value as ExperienceLevel)}
+                        value={athlete.experience || ''}
+                        onChange={(e) => {
+                          if (e.target.value) handleLevelChange(athlete.id, e.target.value as ExperienceLevel);
+                        }}
                         className={`appearance-none min-h-[40px] pl-3 pr-7 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${subtleBg}`}
                       >
+                        {!athlete.experience && <option value="">Não informado</option>}
                         <option value="Iniciante">Iniciante</option>
                         <option value="Intermediário">Intermediário</option>
                         <option value="Avançado">Avançado</option>
@@ -698,10 +728,13 @@ const Athletes: React.FC = () => {
                         <div className="relative max-w-[150px]">
                           <select
                             aria-label={`Nível técnico de ${athlete.name}`}
-                            value={athlete.experience}
-                            onChange={(e) => handleLevelChange(athlete.id, e.target.value as ExperienceLevel)}
+                            value={athlete.experience || ''}
+                            onChange={(e) => {
+                              if (e.target.value) handleLevelChange(athlete.id, e.target.value as ExperienceLevel);
+                            }}
                             className={`appearance-none w-full min-h-[40px] pl-3 pr-7 py-1.5 rounded-xl border text-xs font-bold cursor-pointer ${subtleBg}`}
                           >
+                            {!athlete.experience && <option value="">Não informado</option>}
                             <option value="Iniciante">Iniciante</option>
                             <option value="Intermediário">Intermediário</option>
                             <option value="Avançado">Avançado</option>
@@ -713,7 +746,7 @@ const Athletes: React.FC = () => {
 
                       <td className="py-3.5 px-4 text-right">
                         <span className="text-base font-black text-emerald-600 dark:text-emerald-400 tabular-nums">
-                          {athlete.metrics.vdot || '--'}
+                          {athlete.metrics?.vdot || '--'}
                         </span>
                       </td>
 

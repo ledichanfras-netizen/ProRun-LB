@@ -5,6 +5,12 @@ import { hasRecordedGpsRoute } from './gpsUtils';
 import { formatShoeLabel } from './shoeUtils';
 import { isInvalidRefreshTokenError } from './authStorage';
 import { hasWorkoutWeather, normalizeWorkoutWeather, type WorkoutWeather } from './workoutWeather';
+import {
+  findWorkoutSlotForDate,
+  getWeekdayIndexFromIso,
+  swapWorkoutsInPlan,
+  WEEK_DAYS,
+} from './planSchedule';
 
 export interface WorkoutExecutionPatch {
   completed: boolean;
@@ -251,7 +257,27 @@ export function buildAuthoritativeWorkoutPlanUpdate(params: {
       workout.customDescription = patch.customDescription;
     }
     if (patch.workoutDate !== undefined) {
-      workout.date = patch.workoutDate;
+      const nextDate = patch.workoutDate;
+      const isIsoDate = /^\d{4}-\d{2}-\d{2}$/.test(nextDate);
+      if (isIsoDate && nextDate !== workout.date) {
+        const targetSlot = findWorkoutSlotForDate(planForDb, nextDate);
+        if (targetSlot && (targetSlot.weekIndex !== validWeekIndex || targetSlot.dayIndex !== validDayIndex)) {
+          const swapped = swapWorkoutsInPlan(
+            planForDb,
+            validWeekIndex,
+            validDayIndex,
+            targetSlot.weekIndex,
+            targetSlot.dayIndex,
+            nextDate
+          );
+          planForDb.weeks = swapped.weeks;
+        } else {
+          workout.date = nextDate;
+          workout.day = WEEK_DAYS[getWeekdayIndexFromIso(nextDate)];
+        }
+      } else {
+        workout.date = nextDate;
+      }
     }
     if (patch.structuredSteps !== undefined) {
       if (!workout.structuredWorkout) {

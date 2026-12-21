@@ -18,6 +18,7 @@ import { calculateShoeStats, getNewShoeWearAlert, getWorkoutShoeId } from '../ut
 import { swapWorkoutsInPlan } from '../utils/planSchedule';
 import { acceptPrescriptionReview, isPrescriptionReviewAccepted } from '../utils/prescriptionReviewAcceptance';
 import { buildAuthoritativeCoachFeedbackUpdate, buildAuthoritativeFreeRunPlan, buildAuthoritativeWorkoutPlanUpdate } from '../utils/planWorkoutSave';
+import { performAthleteDeletion } from '../utils/athleteDelete';
 import {
   compactAthletePlansForCache,
   compactAthletesForCache,
@@ -658,17 +659,46 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   };
 
   const deleteAthlete = async (id: string) => {
-    setAthletes(prev => prev.filter(a => a.id !== id));
-    try {
-      await supabase.from('athletes').delete().eq('id', id);
-      try {
-        await supabase.from('athlete_plans').delete().eq('athlete_id', id);
-      } catch (e) {}
-      try {
-        await supabase.from('athlete_plans').delete().eq('id', id);
-      } catch (e) {}
-    } catch (err) {
-      console.warn("Could not sync deleted athlete to cloud (removed locally):", err);
+    await performAthleteDeletion(id, {
+      deletePlanByAthleteId: async (targetId) =>
+        await supabase.from('athlete_plans').delete().eq('athlete_id', targetId),
+      deletePlanById: async (targetId) =>
+        await supabase.from('athlete_plans').delete().eq('id', targetId),
+      deleteCycleReportsByAthleteId: async (targetId) =>
+        await supabase.from('cycle_reports').delete().eq('athlete_id', targetId),
+      deleteSubscriptionsByAthleteId: async (targetId) =>
+        await supabase.from('subscriptions').delete().eq('athlete_id', targetId),
+      deleteAthleteRow: async (targetId) =>
+        await supabase.from('athletes').delete().eq('id', targetId).select('id'),
+      deleteViaEdgeFunction: async (targetId) => {
+        await accessRequest('delete_athlete', { athleteId: targetId });
+      },
+    });
+
+    setAthletes(prev => {
+      const next = prev.filter(a => a.id !== id);
+      if (next.length > 0) {
+        safeSetCacheJson('proRun_cached_athletes', next, compactAthletesForCache);
+      } else {
+        safeRemoveLocalStorage('proRun_cached_athletes');
+      }
+      return next;
+    });
+
+    setAthletePlans(prev => {
+      if (!(id in prev)) return prev;
+      const next = { ...prev };
+      delete next[id];
+      if (Object.keys(next).length > 0) {
+        safeSetCacheJson('proRun_cached_athletePlans', next, compactAthletePlansForCache);
+      } else {
+        safeRemoveLocalStorage('proRun_cached_athletePlans');
+      }
+      return next;
+    });
+
+    if (selectedAthleteId === id) {
+      setSelectedAthleteId(null);
     }
   };
 

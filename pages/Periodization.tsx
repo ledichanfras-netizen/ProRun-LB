@@ -76,6 +76,7 @@ import { IntervalMetricsModal, IntervalMetricsTriggerCard } from '../components/
 import { WorkoutTelemetryCharts } from '../components/WorkoutTelemetryCharts';
 import { WorkoutShareModal, WorkoutShareData } from '../components/WorkoutShareModal';
 import { AthleteSelectorModal } from '../components/AthleteSelectorModal';
+import { LibraryWorkoutPickerModal } from '../components/LibraryWorkoutPickerModal';
 
 const Periodization: React.FC = () => {
   const location=useLocation();
@@ -1008,42 +1009,21 @@ const Periodization: React.FC = () => {
       )}
 
       {showLibraryModal && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/80 backdrop-blur-md p-4">
-          <div className="bg-white rounded-[2.5rem] w-full max-w-2xl max-h-[80vh] overflow-hidden shadow-2xl flex flex-col">
-            <div className="p-6 border-b flex justify-between items-center bg-slate-50">
-              <h3 className="text-xl font-black uppercase italic tracking-tighter text-slate-900 flex items-center gap-2">
-                <BookOpen className="text-emerald-500 w-5 h-5" /> Biblioteca de Treinos
-              </h3>
-              <button 
-                onClick={() => setShowLibraryModal(false)} 
-                className="p-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-950 rounded-full transition-all flex items-center justify-center border border-slate-200/60 shadow-sm"
-                aria-label="Fechar Biblioteca"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="p-6 overflow-y-auto custom-scrollbar space-y-4">
-              {libraryWorkouts.length > 0 ? libraryWorkouts.map(w => (
-                <div 
-                  key={w.id} 
-                  onClick={() => handleImportFromLibrary(w)}
-                  className="p-4 border-2 border-slate-100 rounded-2xl hover:border-emerald-500 hover:bg-emerald-50 transition-all cursor-pointer group"
-                >
-                  <div className="flex justify-between items-start mb-2">
-                    <span className="text-[10px] font-black uppercase px-2 py-1 bg-slate-100 rounded-lg text-slate-500 group-hover:bg-emerald-200 group-hover:text-emerald-700">{w.type}</span>
-                    <span className="text-[10px] font-black text-slate-400">{w.distanceKm} KM • {w.durationMinutes} MIN</span>
-                  </div>
-                  <h4 className="font-black text-slate-800 uppercase italic tracking-tight mb-1">{w.title}</h4>
-                  <p className="text-xs text-slate-500 line-clamp-2 italic">{w.description}</p>
-                </div>
-              )) : (
-                <div className="text-center py-10">
-                  <p className="text-slate-400 font-black uppercase italic text-xs">Nenhum treino na biblioteca.</p>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        <LibraryWorkoutPickerModal
+          workouts={libraryWorkouts}
+          targetLabel={
+            targetDay && fullPlan
+              ? `${diasSemanaFull[targetDay.dayIndex] || ''} • Semana ${(fullPlan.weeks[targetDay.weekIndex]?.weekNumber ?? targetDay.weekIndex + 1)} • Atual: ${fullPlan.weeks[targetDay.weekIndex]?.workouts?.[targetDay.dayIndex]?.type || 'Descanso'}`
+              : undefined
+          }
+          currentWorkoutType={
+            targetDay && fullPlan
+              ? fullPlan.weeks[targetDay.weekIndex]?.workouts?.[targetDay.dayIndex]?.type
+              : undefined
+          }
+          onSelect={handleImportFromLibrary}
+          onClose={() => setShowLibraryModal(false)}
+        />
       )}
 
       {selectedArchivedPlan && (

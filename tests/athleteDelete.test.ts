@@ -1,11 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { performAthleteDeletion, type AthleteDeleteDeps } from '../utils/athleteDelete';
+import {
+  AthleteDeleteError,
+  DELETE_ATHLETE_RPC_SQL,
+  performAthleteDeletion,
+  type AthleteDeleteDeps,
+} from '../utils/athleteDelete';
 
 function createDeps(overrides: Partial<AthleteDeleteDeps> = {}): AthleteDeleteDeps & { calls: string[] } {
   const calls: string[] = [];
   return {
     calls,
+    deleteViaRpc: async (id) => {
+      calls.push(`rpc:${id}`);
+    },
     deletePlanByAthleteId: async (id) => {
       calls.push(`plan.athlete_id:${id}`);
       return { error: null };
@@ -33,10 +41,84 @@ function createDeps(overrides: Partial<AthleteDeleteDeps> = {}): AthleteDeleteDe
   };
 }
 
-test('deletes child records before athlete row and succeeds without edge fallback', async () => {
+test('prefers atomic prorun_delete_athlete RPC without touching other tables', async () => {
   const deps = createDeps();
+  await performAthleteDeletion('qa-0', deps);
+  assert.deepEqual(deps.calls, ['rpc:qa-0']);
+});
+
+test('falls back to edge function when RPC is not installed yet', async () => {
+  const deps = createDeps({
+    deleteViaRpc: async () => {
+      const err: any = new Error('Could not find the function public.prorun_delete_athlete');
+      err.code = 'PGRST202';
+      throw err;
+    },
+  });
+
+  await performAthleteDeletion('qa-0', deps);
+  assert.deepEqual(deps.calls, ['edge:qa-0']);
+});
+
+test('falls back to safe direct delete without wiping plans when RPC and edge are unavailable and account FK blocks delete', async () => {
+  const deps = createDeps({
+    deleteViaRpc: async () => {
+      const err: any = new Error('Could not find the function public.prorun_delete_athlete');
+      err.code = 'PGRST202';
+      throw err;
+    },
+    deleteViaEdgeFunction: async () => {
+      throw new Error('Ação inválida.');
+    },
+    deleteAthleteRow: async (id) => {
+      deps.calls.push(`athletes:${id}`);
+      return {
+        data: null,
+        error: {
+          code: '23503',
+          message: 'update or delete on table "athletes" violates foreign key constraint "prorun_accounts_athlete_id_fkey" on table "prorun_accounts"',
+        },
+      };
+    },
+  });
+
+  await assert.rejects(
+    () => performAthleteDeletion('qa-0', deps),
+    (err: unknown) => {
+      assert.ok(err instanceof AthleteDeleteError);
+      assert.equal(err.needsSetup, true);
+      assert.equal(err.athleteId, 'qa-0');
+      assert.match(err.message, /login vinculado/i);
+      return true;
+    }
+  );
+  // Crucial: never delete athlete_plans when a protected account FK blocks deletion
+  assert.deepEqual(deps.calls, ['athletes:qa-0']);
+});
+
+test('cleans up accessible child records and retries when non-protected FK blocks direct delete', async () => {
+  let attempts = 0;
+  const deps = createDeps({
+    deleteViaRpc: undefined,
+    deleteViaEdgeFunction: async () => {
+      throw new Error('Ação inválida.');
+    },
+    deleteAthleteRow: async (id) => {
+      deps.calls.push(`athletes:${id}`);
+      attempts += 1;
+      if (attempts === 1) {
+        return {
+          data: null,
+          error: { code: '23503', message: 'violates foreign key constraint on table "athlete_plans"' },
+        };
+      }
+      return { data: [{ id }], error: null };
+    },
+  });
+
   await performAthleteDeletion('ath-1', deps);
   assert.deepEqual(deps.calls, [
+    'athletes:ath-1',
     'plan.athlete_id:ath-1',
     'plan.id:ath-1',
     'cycle_reports:ath-1',
@@ -45,67 +127,9 @@ test('deletes child records before athlete row and succeeds without edge fallbac
   ]);
 });
 
-test('falls back to edge function when foreign key constraint blocks direct delete', async () => {
-  let edgeCalled = false;
-  const deps = createDeps({
-    deleteAthleteRow: async () => ({
-      data: null,
-      error: {
-        code: '23503',
-        message: 'update or delete on table "athletes" violates foreign key constraint "prorun_accounts_athlete_id_fkey" on table "prorun_accounts"',
-      },
-    }),
-    deleteViaEdgeFunction: async (id) => {
-      edgeCalled = true;
-      assert.equal(id, 'qa-0');
-    },
-  });
-
-  await performAthleteDeletion('qa-0', deps);
-  assert.equal(edgeCalled, true);
-});
-
-test('throws actionable Portuguese error when FK blocks delete and edge function is outdated', async () => {
-  const deps = createDeps({
-    deleteAthleteRow: async () => ({
-      data: null,
-      error: {
-        code: '23503',
-        message: 'violates foreign key constraint on table "prorun_accounts"',
-      },
-    }),
-    deleteViaEdgeFunction: async () => {
-      throw new Error('Ação inválida.');
-    },
-  });
-
-  await assert.rejects(
-    () => performAthleteDeletion('qa-0', deps),
-    /prorun_accounts.*Atualize a função prorun-access/i
-  );
-});
-
-test('treats 0 affected rows as RLS/scope blocker and triggers edge fallback', async () => {
-  const deps = createDeps({
-    deleteAthleteRow: async () => ({ data: [], error: null }),
-    deleteViaEdgeFunction: async () => {
-      throw new Error('Ação inválida.');
-    },
-  });
-
-  await assert.rejects(
-    () => performAthleteDeletion('qa-0', deps),
-    /não removeu o atleta/i
-  );
-});
-
 test('propagates backend refusal message when paid invoices exist', async () => {
   const deps = createDeps({
-    deleteAthleteRow: async () => ({
-      data: null,
-      error: { code: '23503', message: 'violates foreign key constraint on table "prorun_memberships"' },
-    }),
-    deleteViaEdgeFunction: async () => {
+    deleteViaRpc: async () => {
       throw new Error('Este atleta possui cobranças pagas registradas e não pode ser excluído automaticamente.');
     },
   });
@@ -114,4 +138,10 @@ test('propagates backend refusal message when paid invoices exist', async () => 
     () => performAthleteDeletion('ath-paid', deps),
     /cobranças pagas registradas/i
   );
+});
+
+test('DELETE_ATHLETE_RPC_SQL defines prorun_delete_athlete safely', () => {
+  assert.match(DELETE_ATHLETE_RPC_SQL, /create or replace function public\.prorun_delete_athlete/i);
+  assert.match(DELETE_ATHLETE_RPC_SQL, /revoke all on function public\.prorun_delete_athlete/i);
+  assert.match(DELETE_ATHLETE_RPC_SQL, /grant execute on function public\.prorun_delete_athlete\(text\) to authenticated/i);
 });

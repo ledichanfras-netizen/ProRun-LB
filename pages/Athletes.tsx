@@ -3,9 +3,11 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import {
   AlertTriangle,
   CalendarDays,
+  Check,
   CheckCircle2,
   ChevronDown,
   ClipboardCheck,
+  Copy,
   Edit2,
   MessageSquare,
   Play,
@@ -19,6 +21,7 @@ import {
 import { AthletePhoto } from '../components/AthletePhoto';
 import { useApp } from '../contexts/AppContext';
 import type { Athlete, ExperienceLevel } from '../types';
+import { AthleteDeleteError, DELETE_ATHLETE_RPC_SQL } from '../utils/athleteDelete';
 import {
   buildAthleteDirectory,
   filterAthleteDirectory,
@@ -56,6 +59,8 @@ const Athletes: React.FC = () => {
   });
   const [isDeleting, setIsDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleteNeedsSetup, setDeleteNeedsSetup] = useState(false);
+  const [copiedSetupSql, setCopiedSetupSql] = useState(false);
 
   useEffect(() => {
     const param = new URLSearchParams(location.search).get('filter') || (location.state as any)?.filter;
@@ -114,18 +119,42 @@ const Athletes: React.FC = () => {
   const confirmDelete = (e: React.MouseEvent, id: string, name: string) => {
     e.stopPropagation();
     setDeleteError(null);
+    setDeleteNeedsSetup(false);
+    setCopiedSetupSql(false);
     setDeleteModal({ isOpen: true, id, name });
+  };
+
+  const copyDeleteSetupSql = async () => {
+    try {
+      await navigator.clipboard.writeText(DELETE_ATHLETE_RPC_SQL);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = DELETE_ATHLETE_RPC_SQL;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
+    setCopiedSetupSql(true);
+    window.setTimeout(() => setCopiedSetupSql(false), 3000);
   };
 
   const executeDelete = async () => {
     if (!deleteModal.id || isDeleting) return;
     setIsDeleting(true);
     setDeleteError(null);
+    setDeleteNeedsSetup(false);
     try {
       await deleteAthlete(deleteModal.id);
       setDeleteModal({ isOpen: false, id: null, name: '' });
     } catch (err: any) {
       setDeleteError(err?.message || 'Não foi possível excluir o atleta no banco de dados.');
+      setDeleteNeedsSetup(err instanceof AthleteDeleteError && err.needsSetup);
     } finally {
       setIsDeleting(false);
     }
@@ -169,13 +198,52 @@ const Athletes: React.FC = () => {
             {deleteError && (
               <div
                 role="alert"
-                className={`mb-5 p-3.5 rounded-2xl border text-xs font-semibold leading-relaxed ${
+                className={`mb-5 p-4 rounded-2xl border text-xs leading-relaxed space-y-3 ${
                   isLight
-                    ? 'bg-red-50 border-red-200 text-red-700'
-                    : 'bg-red-950/40 border-red-500/40 text-red-200'
+                    ? 'bg-red-50 border-red-200 text-red-800'
+                    : 'bg-red-950/40 border-red-500/40 text-red-100'
                 }`}
               >
-                {deleteError}
+                <p className="font-semibold">{deleteError}</p>
+                {deleteNeedsSetup && (
+                  <div
+                    className={`p-3 rounded-xl border space-y-2.5 ${
+                      isLight
+                        ? 'bg-white border-red-200/80 text-slate-700'
+                        : 'bg-slate-900/90 border-slate-700 text-slate-200'
+                    }`}
+                  >
+                    <p className="font-bold text-[11px] uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                      Liberar exclusão com 1 clique (fazer 1 vez)
+                    </p>
+                    <ol className="list-decimal list-inside space-y-1 text-[11px] leading-snug">
+                      <li>Toque em <strong>Copiar SQL</strong> abaixo.</li>
+                      <li>No Supabase, abra <strong>SQL Editor</strong>, cole e clique em <strong>Run</strong>.</li>
+                      <li>Volte aqui e toque em <strong>Confirmar exclusão</strong>.</li>
+                    </ol>
+                    <button
+                      type="button"
+                      onClick={() => void copyDeleteSetupSql()}
+                      className={`w-full min-h-[40px] px-3.5 py-2 rounded-xl text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                        copiedSetupSql
+                          ? 'bg-emerald-600 text-white'
+                          : isLight
+                          ? 'bg-slate-900 hover:bg-slate-800 text-white'
+                          : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                      }`}
+                    >
+                      {copiedSetupSql ? (
+                        <>
+                          <Check className="w-4 h-4" /> SQL copiado!
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-4 h-4" /> Copiar SQL
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
               </div>
             )}
             <div className="flex gap-3 justify-end">
@@ -184,6 +252,8 @@ const Athletes: React.FC = () => {
                 disabled={isDeleting}
                 onClick={() => {
                   setDeleteError(null);
+                  setDeleteNeedsSetup(false);
+                  setCopiedSetupSql(false);
                   setDeleteModal({ isOpen: false, id: null, name: '' });
                 }}
                 className={`min-h-[44px] px-5 py-2.5 rounded-xl border text-xs font-bold cursor-pointer disabled:opacity-50 ${

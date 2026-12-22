@@ -660,6 +660,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
   const deleteAthlete = async (id: string) => {
     await performAthleteDeletion(id, {
+      deleteViaRpc: async (targetId) => {
+        const { error } = await supabase.rpc('prorun_delete_athlete', { p_athlete_id: targetId });
+        if (error) throw error;
+      },
       deletePlanByAthleteId: async (targetId) =>
         await supabase.from('athlete_plans').delete().eq('athlete_id', targetId),
       deletePlanById: async (targetId) =>

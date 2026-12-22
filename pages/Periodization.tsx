@@ -77,6 +77,7 @@ import { WorkoutTelemetryCharts } from '../components/WorkoutTelemetryCharts';
 import { WorkoutShareModal, WorkoutShareData } from '../components/WorkoutShareModal';
 import { AthleteSelectorModal } from '../components/AthleteSelectorModal';
 import { LibraryWorkoutPickerModal } from '../components/LibraryWorkoutPickerModal';
+import { CycleOrganizationChart } from '../components/CycleOrganizationChart';
 
 const Periodization: React.FC = () => {
   const location=useLocation();
@@ -86,7 +87,7 @@ const Periodization: React.FC = () => {
   const [cyclePlanning,setCyclePlanning]=useState<CyclePlanning>(emptyCyclePlanning);
   const [planningDirty,setPlanningDirty]=useState(false);
   const planningOwner=useRef<string|null>(null);
-  const { canPeriodizeAI, refreshData, athletes, selectedAthleteId, setSelectedAthleteId, athletePlans, saveAthletePlan: persistAthletePlan, clearAthletePlan, rescheduleWorkout, updateAthlete, workouts: libraryWorkouts, templates, saveTemplate, addNotification } = useApp();
+  const { theme, canPeriodizeAI, refreshData, athletes, selectedAthleteId, setSelectedAthleteId, athletePlans, saveAthletePlan: persistAthletePlan, clearAthletePlan, rescheduleWorkout, updateAthlete, workouts: libraryWorkouts, templates, saveTemplate, addNotification } = useApp();
   
   const effectiveMode:PrescriptionMode=canPeriodizeAI?prescriptionMode:'cycle';
   const [showAthleteSelector, setShowAthleteSelector] = useState(false);
@@ -1389,6 +1390,9 @@ const Periodization: React.FC = () => {
           </div>
 
           <div className="xl:col-span-3 space-y-8">
+            {fullPlan?.weeks && fullPlan.weeks.length > 0 && (
+              <CycleOrganizationChart plan={fullPlan} isLight={theme === 'light'} />
+            )}
             {fullPlan?.weeks && fullPlan.weeks.length > 0 ? (
               fullPlan.weeks.map((week, weekIndex) => (
                 <div key={weekIndex} data-training-week={weekIndex} className={`bg-slate-900/50 rounded-3xl shadow-sm border-2 ${week.isVisible === false ? 'border-dashed border-slate-500' : 'border-white/10'} overflow-hidden transition-all`}>

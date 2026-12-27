@@ -105,6 +105,7 @@ import { resolveIntervalMetricsForWorkout } from '../utils/intervalMetrics';
 import { IntervalMetricsTriggerCard } from '../components/IntervalMetricsModal';
 import { WorkoutShareModal, WorkoutShareData } from '../components/WorkoutShareModal';
 import { StravaSyncModal } from '../components/StravaSyncModal';
+import { GarminWeekExportModal } from '../components/GarminWeekExportModal';
 import { exportWorkoutToStrava } from '../services/stravaService';
 import { buildGpxDocument, buildTcxDocument, downloadWorkoutFile, parseDurationTextToSeconds } from '../utils/workoutExport';
 import { normalizeGpsPoints, requestCurrentAthletePosition } from '../utils/socialCardUtils';
@@ -291,6 +292,7 @@ const AthletePortal: React.FC = () => {
   const [isSavingCoachReply, setIsSavingCoachReply] = useState<boolean>(false);
   const [coachReplyError, setCoachReplyError] = useState<string>('');
   const [showStravaModal, setShowStravaModal] = useState<boolean>(false);
+  const [showGarminWeekModal, setShowGarminWeekModal] = useState<boolean>(false);
   const [isExportingWorkoutToStrava, setIsExportingWorkoutToStrava] = useState<boolean>(false);
   const [workoutStravaError, setWorkoutStravaError] = useState<string>('');
   const [workoutStravaSuccess, setWorkoutStravaSuccess] = useState<string>('');
@@ -2918,13 +2920,24 @@ const AthletePortal: React.FC = () => {
             </p>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setShowStravaModal(true)}
-          className="min-h-[44px] px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold shrink-0 cursor-pointer transition-colors"
-        >
-          Sincronizar / Exportar
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {athletePlan && athletePlan.weeks?.length > 0 && currentWeek && (
+            <button
+              type="button"
+              onClick={() => setShowGarminWeekModal(true)}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shrink-0 cursor-pointer transition-colors flex items-center gap-1.5"
+            >
+              <Download className="w-3.5 h-3.5" /> Semana .FIT / Garmin
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setShowStravaModal(true)}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-xs font-bold shrink-0 cursor-pointer transition-colors"
+          >
+            Sincronizar / Exportar
+          </button>
+        </div>
       </div>
 
       {/* Resumo Semanal Mini - Constância da Semana */}
@@ -6422,6 +6435,21 @@ const AthletePortal: React.FC = () => {
           </div>
         </div>,
         document.body
+      )}
+      {showGarminWeekModal && athletePlan && currentWeek && (
+        <GarminWeekExportModal
+          plan={athletePlan}
+          weekIndex={Math.max(
+            0,
+            allWeeks.indexOf(currentWeek) >= 0
+              ? allWeeks.indexOf(currentWeek)
+              : allWeeks.findIndex((w) => w.weekNumber === currentWeek.weekNumber)
+          )}
+          athleteName={activeAthlete?.name}
+          athletePaces={paces}
+          isLight={isLight}
+          onClose={() => setShowGarminWeekModal(false)}
+        />
       )}
       {activeAthlete && (
         <StravaSyncModal

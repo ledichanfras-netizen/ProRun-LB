@@ -61,7 +61,8 @@ import {
   UserCheck,
   ArrowRight,
   Search,
-  Footprints
+  Footprints,
+  Watch
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { calculatePaces } from '../utils/calculations';
@@ -78,6 +79,7 @@ import { WorkoutShareModal, WorkoutShareData } from '../components/WorkoutShareM
 import { AthleteSelectorModal } from '../components/AthleteSelectorModal';
 import { LibraryWorkoutPickerModal } from '../components/LibraryWorkoutPickerModal';
 import { CycleOrganizationChart } from '../components/CycleOrganizationChart';
+import { GarminWeekExportModal } from '../components/GarminWeekExportModal';
 
 const Periodization: React.FC = () => {
   const location=useLocation();
@@ -121,6 +123,7 @@ const Periodization: React.FC = () => {
   const [isEditing, setIsEditing] = useState(false);
   const [showLibraryModal, setShowLibraryModal] = useState(false);
   const [showTemplatesModal, setShowTemplatesModal] = useState(false);
+  const [garminExportWeekIndex, setGarminExportWeekIndex] = useState<number | null>(null);
   const [targetDay, setTargetDay] = useState<{ weekIndex: number; dayIndex: number } | null>(null);
   const [targetWeekForTemplate, setTargetWeekForTemplate] = useState<number | null>(null);
   const [viewingWorkoutRoute, setViewingWorkoutRoute] = useState<any | null>(null);
@@ -1487,6 +1490,14 @@ const Periodization: React.FC = () => {
                       >
                          <Save className="w-3.5 h-3.5" /> <span className="hidden xs:inline">Salvar</span>
                       </button>
+                      <button
+                         type="button"
+                         onClick={() => setGarminExportWeekIndex(weekIndex)}
+                         className="flex-shrink-0 px-2 md:px-3 py-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-[8px] md:text-[9px] font-black uppercase text-emerald-400 hover:bg-emerald-500/20 transition-all italic flex items-center gap-1.5 cursor-pointer"
+                         title="Exportar semana para Garmin (.FIT) ou Intervals.icu"
+                      >
+                         <Watch className="w-3.5 h-3.5" /> <span className="hidden xs:inline">Garmin / .FIT</span>
+                      </button>
                       <button onClick={() => {
                           const newPlan = safeDeepClone(fullPlan);
                           newPlan.weeks[weekIndex].isVisible = !newPlan.weeks[weekIndex].isVisible;
@@ -2553,6 +2564,17 @@ const Periodization: React.FC = () => {
               </div>
             </motion.div>
           </div>
+        )}
+
+        {garminExportWeekIndex !== null && fullPlan && (
+          <GarminWeekExportModal
+            plan={fullPlan}
+            weekIndex={garminExportWeekIndex}
+            athleteName={activeAthlete?.name}
+            athletePaces={athletePaces}
+            isLight={theme === 'light'}
+            onClose={() => setGarminExportWeekIndex(null)}
+          />
         )}
 
         {/* Modal de Estruturação Detalhada de Treino */}

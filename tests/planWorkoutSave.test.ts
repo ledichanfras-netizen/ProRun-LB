@@ -5,6 +5,7 @@ import {
   buildAuthoritativeFreeRunDeletion,
   buildAuthoritativeFreeRunPlan,
   buildAuthoritativeWorkoutPlanUpdate,
+  buildAuthoritativeWorkoutUnlinkExecution,
   formatWorkoutSaveErrorMessage,
 } from '../utils/planWorkoutSave';
 import { hasRecordedGpsRoute } from '../utils/gpsUtils';
@@ -545,4 +546,63 @@ test('buildAuthoritativeFreeRunDeletion removes only targeted free run and passe
   });
   assert.equal(idempotent.removed, false);
   assert.equal(idempotent.planForDb.freeRuns.length, 1);
+});
+
+test('buildAuthoritativeWorkoutUnlinkExecution clears Strava data while preserving prescription and passing guard_plan_write', () => {
+  const dbPlan = {
+    weeks: [
+      {
+        id: 'w1',
+        phase: 'Base',
+        weekNumber: 1,
+        totalVolume: 10,
+        actualVolume: 40,
+        isVisible: true,
+        workouts: [
+          {
+            day: 'Quarta-feira',
+            date: '2026-12-23',
+            type: 'Rodagem',
+            distance: 10,
+            customDescription: 'Rodagem leve 10km',
+            completed: true,
+            feedback: 'Importado do Strava',
+            rpe: 5,
+            actualDistance: 40,
+            actualDuration: '01:20:00',
+            avgHeartRate: 142,
+            gpsRoute: {
+              polyline: 'bike_poly',
+              stravaActivityId: 123456789,
+              source: 'strava_sync',
+              totalDistanceKm: 40,
+            },
+          },
+        ],
+      },
+    ],
+    freeRuns: [],
+  };
+
+  const result = buildAuthoritativeWorkoutUnlinkExecution({
+    dbPlan,
+    fallbackPlan: dbPlan as unknown as AthletePlan,
+    weekIndex: 0,
+    dayIndex: 0,
+  });
+
+  assertPassesLiveGuardPlanWrite(dbPlan, result.planForDb);
+  const cleaned = result.planForDb.weeks[0].workouts[0];
+  assert.equal(cleaned.completed, false);
+  assert.equal(cleaned.feedback, '');
+  assert.equal(cleaned.rpe, 0);
+  assert.equal(cleaned.actualDistance, undefined);
+  assert.equal(cleaned.actualDuration, undefined);
+  assert.equal(cleaned.avgHeartRate, undefined);
+  assert.equal(cleaned.gpsRoute, undefined);
+  // Prescription stays untouched
+  assert.equal(cleaned.type, 'Rodagem');
+  assert.equal(cleaned.distance, 10);
+  assert.equal(cleaned.customDescription, 'Rodagem leve 10km');
+  assert.equal(result.planForDb.weeks[0].actualVolume, 0);
 });

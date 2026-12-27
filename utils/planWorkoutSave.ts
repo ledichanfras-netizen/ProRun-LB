@@ -453,6 +453,59 @@ export function buildAuthoritativeFreeRunDeletion(params: {
   return { planForDb, planForUi, removed };
 }
 
+export function buildAuthoritativeWorkoutUnlinkExecution(params: {
+  dbPlan?: any | null;
+  fallbackPlan?: AthletePlan | null;
+  weekIndex: number;
+  dayIndex: number;
+}): {
+  planForDb: any;
+  planForUi: AthletePlan;
+  updatedWorkout: any;
+} {
+  const { dbPlan, fallbackPlan, weekIndex, dayIndex } = params;
+  const sourcePlan = dbPlan || fallbackPlan;
+  if (!sourcePlan || !Array.isArray(sourcePlan.weeks) || sourcePlan.weeks.length === 0) {
+    throw new Error('Plano inexistente.');
+  }
+
+  const planForDb = safeDeepClone(sourcePlan);
+  const validWeekIndex = Math.max(0, Math.min(weekIndex, planForDb.weeks.length - 1));
+  const validWeek = planForDb.weeks[validWeekIndex];
+  if (!validWeek || !Array.isArray(validWeek.workouts) || validWeek.workouts.length === 0) {
+    throw new Error('Semana inexistente no plano.');
+  }
+
+  const validDayIndex = Math.max(0, Math.min(dayIndex, validWeek.workouts.length - 1));
+  const workout = validWeek.workouts[validDayIndex];
+  if (!workout) {
+    throw new Error('Treino inexistente no plano.');
+  }
+
+  // Only reset execution fields whitelisted by prorun_private.guard_plan_write()
+  workout.completed = false;
+  workout.feedback = '';
+  workout.rpe = 0;
+  delete workout.actualDistance;
+  delete workout.actualDuration;
+  delete workout.avgHeartRate;
+  delete workout.gpsRoute;
+
+  planForDb.weeks = planForDb.weeks.map((week: any) => ({
+    ...week,
+    actualVolume: computeWeekActualVolume(week.workouts),
+  }));
+
+  const cleanPlanForDb = sanitizeJsonPayload(compactPlanRoutesForDatabase(planForDb));
+  const planForUi = hydratePlanForUi(cleanPlanForDb, fallbackPlan);
+
+  return {
+    planForDb: cleanPlanForDb,
+    planForUi,
+    updatedWorkout: workout,
+  };
+}
+
 export function buildAuthoritativeCoachFeedbackUpdate(params: {
   dbPlan?: any | null;
   fallbackPlan?: AthletePlan | null;

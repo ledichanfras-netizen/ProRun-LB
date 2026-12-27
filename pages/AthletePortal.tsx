@@ -72,7 +72,8 @@ import {
   RotateCcw,
   Watch,
   ArrowUpFromLine,
-  ExternalLink
+  ExternalLink,
+  Unlink
 } from 'lucide-react';
 import { WorkoutType, UserAchievement, Exercise } from '../types';
 import { PrintLayout } from '../components/PrintLayout';
@@ -216,7 +217,7 @@ const parseDurationStringToSeconds = (durationStr: string): number => {
 const shareScheduledRoute=(route?:TrainingWeek['workouts'][number]['gpsRoute']):RouteData|undefined=>hasRecordedGpsRoute(route)?{...route,polyline:route.polyline||'',points:route.points||[]} as RouteData:undefined;
 
 const AthletePortal: React.FC = () => {
-  const { athletes, selectedAthleteId, athletePlans, saveFreeRun, rescheduleWorkout, updateWorkoutStatus, saveCoachWorkoutFeedback, addNotification, updateAthleteReadiness, updateAthlete, addUserGoal, theme, userRole, isLoading, planLoadError, refreshData } = useApp();
+  const { athletes, selectedAthleteId, athletePlans, saveFreeRun, unlinkWorkoutExecution, rescheduleWorkout, updateWorkoutStatus, saveCoachWorkoutFeedback, addNotification, updateAthleteReadiness, updateAthlete, addUserGoal, theme, userRole, isLoading, planLoadError, refreshData } = useApp();
   const isLight = theme === 'light';
   const [calendarToday,setCalendarToday]=useState(getTodayDateString);
   useEffect(()=>{const update=()=>setCalendarToday(getTodayDateString());const timer=setInterval(update,60000);window.addEventListener('focus',update);document.addEventListener('visibilitychange',update);return()=>{clearInterval(timer);window.removeEventListener('focus',update);document.removeEventListener('visibilitychange',update);};},[]);
@@ -296,6 +297,8 @@ const AthletePortal: React.FC = () => {
   const [showStravaModal, setShowStravaModal] = useState<boolean>(false);
   const [showGarminWeekModal, setShowGarminWeekModal] = useState<boolean>(false);
   const [isExportingWorkoutToStrava, setIsExportingWorkoutToStrava] = useState<boolean>(false);
+  const [confirmingStravaUnlink, setConfirmingStravaUnlink] = useState<boolean>(false);
+  const [isUnlinkingStrava, setIsUnlinkingStrava] = useState<boolean>(false);
   const [workoutStravaError, setWorkoutStravaError] = useState<string>('');
   const [workoutStravaSuccess, setWorkoutStravaSuccess] = useState<string>('');
 
@@ -1236,6 +1239,7 @@ const AthletePortal: React.FC = () => {
     setCoachReplyError('');
     setWorkoutStravaError('');
     setWorkoutStravaSuccess('');
+    setConfirmingStravaUnlink(false);
     setCurrentGpsRoute(hasRecordedGpsRoute(workout.gpsRoute) ? workout.gpsRoute : null);
     setWorkoutWeather(normalizeWorkoutWeather(workout.gpsRoute?.weather || workout.route?.weather));
     const savedShoeId = getWorkoutShoeId(workout);
@@ -5556,7 +5560,95 @@ const AthletePortal: React.FC = () => {
                         <Download className="w-3.5 h-3.5" /> .GPX
                       </button>
                     )}
+                    {(selectedWorkout.data.gpsRoute?.stravaActivityId ||
+                      selectedWorkout.data.gpsRoute?.stravaExportedId ||
+                      selectedWorkout.data.gpsRoute?.source === 'strava_sync') && (
+                      <button
+                        type="button"
+                        disabled={isUnlinkingStrava || isExportingWorkoutToStrava}
+                        onClick={() => {
+                          setWorkoutStravaError('');
+                          setWorkoutStravaSuccess('');
+                          setConfirmingStravaUnlink(true);
+                        }}
+                        className="min-h-[44px] px-3.5 py-2 rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-bold inline-flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Unlink className="w-3.5 h-3.5" /> Desvincular do Strava
+                      </button>
+                    )}
                   </div>
+                  {confirmingStravaUnlink && (
+                    <div
+                      role="alertdialog"
+                      aria-label="Confirmar desvinculação do Strava"
+                      className={`p-3.5 rounded-xl border space-y-2.5 ${
+                        isLight ? 'bg-rose-50 border-rose-200 text-rose-900' : 'bg-rose-950/50 border-rose-500/40 text-rose-100'
+                      }`}
+                    >
+                      <p className="text-xs font-bold leading-relaxed">
+                        Desvincular este treino do Strava? A execução e o GPS importado serão removidos, a prescrição será mantida e a atividade ficará liberada para importar novamente no treino correto.
+                      </p>
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <button
+                          type="button"
+                          disabled={isUnlinkingStrava}
+                          onClick={() => setConfirmingStravaUnlink(false)}
+                          className={`min-h-[40px] px-3.5 py-2 rounded-lg border text-xs font-bold cursor-pointer disabled:opacity-50 ${
+                            isLight ? 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100' : 'bg-slate-900 border-white/10 text-slate-200 hover:bg-slate-800'
+                          }`}
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isUnlinkingStrava}
+                          onClick={async () => {
+                            if (!activeAthlete || isUnlinkingStrava) return;
+                            setIsUnlinkingStrava(true);
+                            setWorkoutStravaError('');
+                            try {
+                              await unlinkWorkoutExecution(
+                                activeAthlete.id,
+                                selectedWorkout.weekIndex,
+                                selectedWorkout.dayIndex
+                              );
+                              setConfirmingStravaUnlink(false);
+                              setFeedbackText('');
+                              setRpeValue(0);
+                              setActualDistanceValue('');
+                              setActualDurationValue('');
+                              setActualHeartRateValue('');
+                              setCurrentGpsRoute(null);
+                              setSelectedWorkout((prev) => {
+                                if (!prev) return null;
+                                const cleaned = { ...prev.data, completed: false, feedback: '', rpe: 0 };
+                                delete cleaned.actualDistance;
+                                delete cleaned.actualDuration;
+                                delete cleaned.avgHeartRate;
+                                delete cleaned.gpsRoute;
+                                return { ...prev, data: cleaned };
+                              });
+                              addNotification({
+                                title: 'Treino desvinculado do Strava',
+                                message: 'Prescrição preservada. A atividade já pode ser importada novamente no dia correto.',
+                                type: 'success',
+                                category: 'workout',
+                              } as any);
+                              setWorkoutStravaSuccess('Treino desvinculado do Strava!');
+                            } catch (err: any) {
+                              setWorkoutStravaError(err?.message || 'Não foi possível desvincular este treino do Strava.');
+                            } finally {
+                              setIsUnlinkingStrava(false);
+                            }
+                          }}
+                          className="min-h-[40px] px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-black uppercase italic inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        >
+                          {isUnlinkingStrava ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Unlink className="w-3.5 h-3.5" />}
+                          {isUnlinkingStrava ? 'Desvinculando...' : 'Confirmar desvinculação'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                   {workoutStravaError && (
                     <div className="flex items-center justify-between gap-2 flex-wrap text-xs text-red-500 font-semibold">
                       <span>{workoutStravaError}</span>

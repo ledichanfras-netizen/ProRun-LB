@@ -17,7 +17,7 @@ import { DEFAULT_WORKOUTS } from '../data/defaultWorkouts';
 import { calculateShoeStats, getNewShoeWearAlert, getWorkoutShoeId } from '../utils/shoeUtils';
 import { swapWorkoutsInPlan } from '../utils/planSchedule';
 import { acceptPrescriptionReview, isPrescriptionReviewAccepted } from '../utils/prescriptionReviewAcceptance';
-import { buildAuthoritativeCoachFeedbackUpdate, buildAuthoritativeFreeRunDeletion, buildAuthoritativeFreeRunPlan, buildAuthoritativeWorkoutPlanUpdate } from '../utils/planWorkoutSave';
+import { buildAuthoritativeCoachFeedbackUpdate, buildAuthoritativeFreeRunDeletion, buildAuthoritativeFreeRunPlan, buildAuthoritativeWorkoutPlanUpdate, buildAuthoritativeWorkoutUnlinkExecution } from '../utils/planWorkoutSave';
 import { performAthleteDeletion } from '../utils/athleteDelete';
 import {
   compactAthletePlansForCache,
@@ -60,6 +60,7 @@ interface AppContextType {
   saveAthletePlan: (athleteId: string, plan: AthletePlan) => Promise<void>;
   saveFreeRun: (athleteId: string, run: FreeRun) => Promise<void>;
   deleteFreeRun: (athleteId: string, freeRunId: string) => Promise<void>;
+  unlinkWorkoutExecution: (athleteId: string, weekIndex: number, dayIndex: number) => Promise<void>;
   clearAthletePlan: (athleteId: string) => Promise<void>;
   rescheduleWorkout: (
     athleteId: string,
@@ -959,6 +960,45 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
 
+  const unlinkWorkoutExecution = async (athleteId: string, weekIndex: number, dayIndex: number) => {
+    const { data: sessionData } = await safeGetSession();
+    if (!sessionData.session) {
+      throw new Error('Sua sessão expirou. Entre novamente para desvincular este treino.');
+    }
+
+    const { data: cloudRow, error: readError } = await supabase
+      .from('athlete_plans')
+      .select('plan_data')
+      .eq('athlete_id', athleteId)
+      .maybeSingle();
+    if (readError) throw readError;
+
+    const { planForDb, planForUi } = buildAuthoritativeWorkoutUnlinkExecution({
+      dbPlan: cloudRow?.plan_data,
+      fallbackPlan: athletePlans[athleteId],
+      weekIndex,
+      dayIndex,
+    });
+
+    const { data: savedRow, error } = await supabase.from('athlete_plans').upsert({
+      athlete_id: athleteId,
+      plan_data: planForDb,
+    }, { onConflict: 'athlete_id' }).select('athlete_id').single();
+    if (error || !savedRow) throw error || new Error('O servidor não confirmou a desvinculação do treino.');
+
+    setAthletePlans(prev => ({ ...prev, [athleteId]: planForUi }));
+    const athlete = athletes.find(item => item.id === athleteId);
+    if (athlete) {
+      const { updatedData } = calculateAthleteGamification(
+        { ...athletePlans, [athleteId]: planForUi },
+        athleteId,
+        athlete.gamification,
+        athlete.archivedPlans
+      );
+      await updateAthlete(athleteId, { gamification: updatedData });
+    }
+  };
+
   const clearAthletePlan = async (athleteId: string) => {
     await saveAthletePlan(athleteId,{weeks:[],freeRuns:athletePlans[athleteId]?.freeRuns||[],importDrafts:athletePlans[athleteId]?.importDrafts||[]});
   };
@@ -1266,7 +1306,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       addNewAssessment, updateAssessment, deleteAssessment,
       workouts, addWorkout, updateLibraryWorkout, deleteLibraryWorkout, seedDefaultWorkouts,
       selectedAthleteId, setSelectedAthleteId,
-      athletePlans, saveAthletePlan, saveFreeRun, deleteFreeRun, clearAthletePlan, rescheduleWorkout, updateWorkoutStatus, saveCoachWorkoutFeedback,
+      athletePlans, saveAthletePlan, saveFreeRun, deleteFreeRun, unlinkWorkoutExecution, clearAthletePlan, rescheduleWorkout, updateWorkoutStatus, saveCoachWorkoutFeedback,
       getAthleteMetrics, runAIAnalysis, isLoading, isCloudConnected, planLoadError, refreshData:fetchData,
       isFirebaseConfigured: true, 
       subscription, hasActiveSubscription, refreshSubscription,

@@ -3027,15 +3027,20 @@ const AthletePortal: React.FC = () => {
               dayPlanned.find(a => a.type !== 'Descanso') ||
               dayPlanned[0] ||
               (currentWeek?.workouts.length === 7 && !currentWeek.workouts[i]?.date ? currentWeek.workouts[i] : undefined);
-            const workout = freeToday.length && (!prescribed || prescribed.type === 'Descanso') ? freeToday[0] : prescribed;
+            const hasPrescribed = Boolean(prescribed && prescribed.type !== 'Descanso');
+            const workout = freeToday.length && !hasPrescribed ? freeToday[0] : prescribed;
             const plannedDayKm = dayPlanned.reduce((sum, a) => sum + (Number(a.distance) || 0), 0);
             const completedDayKm = dayPlanned.filter(a => a.completed).reduce((sum, a) => sum + activityDistance(a), 0);
-            const displayedKm =
-              freeToday.reduce((sum, run) => sum + activityDistance(run), 0) +
-              (completedDayKm > 0 ? completedDayKm : (freeToday.length ? 0 : (prescribed?.completed ? activityDistance(prescribed) : (plannedDayKm || prescribed?.distance || 0))));
+            const freeRunKm = freeToday.reduce((sum, run) => sum + activityDistance(run), 0);
+            const prescribedDisplayKm =
+              completedDayKm > 0 ? completedDayKm : (prescribed?.completed ? activityDistance(prescribed) : (plannedDayKm || prescribed?.distance || 0));
+            const displayedKm = hasPrescribed ? prescribedDisplayKm : freeRunKm;
             const theme = getWorkoutTypeTheme(workout?.type);
-            const isCompleted = dayPlanned.some(a => a.completed && a.type !== 'Descanso') || Boolean(workout?.completed) || freeToday.length > 0;
-            const isRest = (workout?.type === 'Descanso' || !workout?.type) && !freeToday.length;
+            const hasCompletedPrescribed =
+              dayPlanned.some(a => a.completed && a.type !== 'Descanso') || Boolean(hasPrescribed && prescribed?.completed);
+            const isCompleted = hasPrescribed ? hasCompletedPrescribed : freeToday.length > 0;
+            const hasPendingFreeRun = hasPrescribed && !hasCompletedPrescribed && freeToday.length > 0;
+            const isRest = !hasPrescribed && !freeToday.length;
             const originalWeekIndex = allWeeks.findIndex(p => p.weekNumber === currentWeek?.weekNumber);
             const targetWeekIndex = prescribed && 'weekIndex' in prescribed && typeof (prescribed as any).weekIndex === 'number'
               ? (prescribed as any).weekIndex
@@ -3044,6 +3049,9 @@ const AthletePortal: React.FC = () => {
               ? (prescribed as any).dayIndex
               : i;
             const weekdaysFull = ['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado', 'Domingo'];
+            const dayTooltip = hasPendingFreeRun
+              ? `${weekdaysFull[i]}: ${workout?.type || 'Treino'} pendente${prescribedDisplayKm ? ` (${formatDistance(prescribedDisplayKm)} KM prescrito)` : ''} · ${freeToday.length} atividade${freeToday.length > 1 ? 's' : ''} livre${freeToday.length > 1 ? 's' : ''}${freeRunKm ? ` (${formatDistance(freeRunKm)} KM)` : ''}`
+              : `${weekdaysFull[i]}: ${freeToday.length && !hasPrescribed ? 'Atividade livre concluída · ' : ''}${workout?.type || 'Descanso'} ${displayedKm ? `(${formatDistance(displayedKm)} KM)` : ''}`;
 
             return (
               <button
@@ -3062,7 +3070,7 @@ const AthletePortal: React.FC = () => {
                     ? 'ring-2 ring-emerald-500 ring-offset-2 dark:ring-offset-slate-900 scale-[1.03] z-10' 
                     : 'hover:scale-[1.02]'
                 }`}
-                title={`${weekdaysFull[i]}: ${freeToday.length ? 'Corrida livre concluída · ' : ''}${workout?.type || 'Descanso'} ${displayedKm ? `(${formatDistance(displayedKm)} KM)` : ''}`}
+                title={dayTooltip}
               >
                 {/* Caixinha do Dia estilizada com a cor do treino proposto */}
                 <div 
@@ -3071,6 +3079,11 @@ const AthletePortal: React.FC = () => {
                   {/* Selo HOJE */}
                   {isToday && (
                     <span className="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping z-10" />
+                  )}
+
+                  {/* Indicador discreto de atividade livre separada quando o treino prescrito ainda está pendente */}
+                  {hasPendingFreeRun && (
+                    <span className="absolute top-1 left-1 w-1.5 h-1.5 rounded-full bg-emerald-500 ring-1 ring-white/80 z-10" />
                   )}
 
                   {/* Letra do Dia */}
@@ -3101,9 +3114,14 @@ const AthletePortal: React.FC = () => {
                 </div>
 
                 {/* Marcador / Ponto de Status Inferior */}
-                <div className="flex items-center justify-center h-2">
+                <div className="flex items-center justify-center gap-1 h-2">
                   {isCompleted ? (
                     <div className="w-2 h-2 rounded-full bg-emerald-500 shadow-[0_0_8px_rgba(16,185,129,0.7)] scale-110" />
+                  ) : hasPendingFreeRun ? (
+                    <>
+                      <div className={`w-2 h-2 rounded-full ${theme.dotColor} opacity-90`} />
+                      <div className="w-1.5 h-1.5 rounded-full border border-emerald-500 bg-emerald-500/30" />
+                    </>
                   ) : isRest ? (
                     <div className="w-1.5 h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 opacity-50" />
                   ) : (

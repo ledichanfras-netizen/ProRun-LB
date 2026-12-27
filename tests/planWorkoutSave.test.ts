@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildAuthoritativeCoachFeedbackUpdate,
+  buildAuthoritativeFreeRunDeletion,
   buildAuthoritativeFreeRunPlan,
   buildAuthoritativeWorkoutPlanUpdate,
   formatWorkoutSaveErrorMessage,
@@ -488,4 +489,60 @@ test('compacts oversized GPS points and telemetrySamples across new and existing
   assert.equal(newRunRoute.polyline, 'mockpoly');
   assert.ok(newRunRoute.telemetrySamples.length <= 150);
   assert.equal(hasRecordedGpsRoute(newRunRoute), true);
+});
+
+test('buildAuthoritativeFreeRunDeletion removes only targeted free run and passes guard_plan_write', () => {
+  const dbPlan = {
+    weeks: [
+      {
+        id: 'w1',
+        phase: 'Base',
+        weekNumber: 1,
+        totalVolume: 10,
+        actualVolume: 0,
+        isVisible: true,
+        workouts: [{ day: 'Terça-feira', type: 'Rodagem', distance: 10, completed: false }],
+      },
+    ],
+    freeRuns: [
+      {
+        id: 'strava_wrong',
+        day: 'Quarta',
+        date: '2026-12-24',
+        type: 'Ciclismo',
+        customDescription: 'Pedal por engano',
+        completed: true,
+        actualDistance: 40,
+      },
+      {
+        id: 'strava_keep',
+        day: 'Quinta',
+        date: '2026-12-25',
+        type: 'Rodagem',
+        customDescription: 'Rodagem solta',
+        completed: true,
+        actualDistance: 6,
+      },
+    ],
+  };
+
+  const deletion = buildAuthoritativeFreeRunDeletion({
+    dbPlan,
+    fallbackPlan: dbPlan as unknown as AthletePlan,
+    freeRunId: 'strava_wrong',
+  });
+
+  assert.equal(deletion.removed, true);
+  assertPassesLiveGuardPlanWrite(dbPlan, deletion.planForDb);
+  assert.equal(deletion.planForDb.freeRuns.length, 1);
+  assert.equal(deletion.planForDb.freeRuns[0].id, 'strava_keep');
+  assert.equal(deletion.planForDb.weeks[0].workouts[0].distance, 10);
+
+  const idempotent = buildAuthoritativeFreeRunDeletion({
+    dbPlan: deletion.planForDb,
+    fallbackPlan: deletion.planForUi,
+    freeRunId: 'strava_wrong',
+  });
+  assert.equal(idempotent.removed, false);
+  assert.equal(idempotent.planForDb.freeRuns.length, 1);
 });

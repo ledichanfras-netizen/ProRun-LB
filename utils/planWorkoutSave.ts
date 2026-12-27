@@ -430,6 +430,29 @@ export function buildAuthoritativeFreeRunPlan(params: {
   return { planForDb, planForUi };
 }
 
+export function buildAuthoritativeFreeRunDeletion(params: {
+  dbPlan?: any | null;
+  fallbackPlan?: AthletePlan | null;
+  freeRunId: string;
+}): {
+  planForDb: any;
+  planForUi: AthletePlan;
+  removed: boolean;
+} {
+  const { dbPlan, fallbackPlan, freeRunId } = params;
+  const basePlan = dbPlan ? safeDeepClone(dbPlan) : { weeks: [] };
+  const existingFreeRuns = Array.isArray(basePlan.freeRuns) ? basePlan.freeRuns : [];
+  const nextFreeRuns = existingFreeRuns.filter((item: FreeRun) => item?.id !== freeRunId);
+  const removed = nextFreeRuns.length !== existingFreeRuns.length;
+
+  const planForDb = sanitizeJsonPayload(
+    compactPlanRoutesForDatabase({ ...basePlan, freeRuns: nextFreeRuns })
+  );
+  const planForUi = hydratePlanForUi(planForDb, fallbackPlan);
+
+  return { planForDb, planForUi, removed };
+}
+
 export function buildAuthoritativeCoachFeedbackUpdate(params: {
   dbPlan?: any | null;
   fallbackPlan?: AthletePlan | null;

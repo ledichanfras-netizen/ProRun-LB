@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUpFromLine, Download, Edit3, ExternalLink, Footprints, Loader2, MessageSquare, Share2, X } from 'lucide-react';
+import { ArrowUpFromLine, Download, Edit3, ExternalLink, Footprints, Loader2, MessageSquare, Share2, Trash2, X } from 'lucide-react';
 import type { FreeRun, RunningShoe } from '../types';
 import { activityDistance } from '../utils/trainingActivities';
 import { calculateWorkoutTRIMP } from '../utils/stressModel';
@@ -20,6 +20,7 @@ export function FreeRunDetails({
   onClose,
   onEdit,
   onPost,
+  onDelete,
   canCoachReply = false,
   onSaveCoachFeedback,
   onExportToStrava,
@@ -30,6 +31,7 @@ export function FreeRunDetails({
   onClose: () => void;
   onEdit: () => void;
   onPost: () => void;
+  onDelete?: () => Promise<void>;
   canCoachReply?: boolean;
   onSaveCoachFeedback?: (payload: { coachFeedback: string; coachReaction?: string }) => Promise<void>;
   onExportToStrava?: () => Promise<void>;
@@ -45,6 +47,9 @@ export function FreeRunDetails({
   const [isExportingStrava, setIsExportingStrava] = useState(false);
   const [exportError, setExportError] = useState('');
   const [exportOk, setExportOk] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const stravaActivityRef = run.stravaExportedId || run.stravaActivityId || run.gpsRoute?.stravaExportedId || run.gpsRoute?.stravaActivityId;
   const hasGpsPoints = Boolean(
@@ -102,21 +107,86 @@ export function FreeRunDetails({
         <div className="flex flex-wrap gap-3">
           <button
             type="button"
+            disabled={isDeleting}
             onClick={onEdit}
-            className="min-h-[44px] flex-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 p-3 text-xs font-black uppercase italic flex items-center justify-center gap-2 cursor-pointer"
+            className="min-h-[44px] flex-1 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 p-3 text-xs font-black uppercase italic flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
           >
             <Edit3 className="w-4 h-4" />
             Editar treino
           </button>
           <button
             type="button"
+            disabled={isDeleting}
             onClick={onPost}
-            className="min-h-[44px] flex-1 rounded-xl bg-emerald-700 text-white p-3 text-xs font-black uppercase italic flex items-center justify-center gap-2 cursor-pointer"
+            className="min-h-[44px] flex-1 rounded-xl bg-emerald-700 text-white p-3 text-xs font-black uppercase italic flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
           >
             <Share2 className="w-4 h-4" />
             Postar treino
           </button>
+          {onDelete && (
+            <button
+              type="button"
+              disabled={isDeleting}
+              onClick={() => {
+                setDeleteError('');
+                setConfirmingDelete(true);
+              }}
+              className="min-h-[44px] rounded-xl border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 px-4 py-3 text-xs font-black uppercase italic flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <Trash2 className="w-4 h-4" />
+              Excluir
+            </button>
+          )}
         </div>
+        {confirmingDelete && onDelete && (
+          <div
+            role="alertdialog"
+            aria-label="Confirmar exclusão do treino livre"
+            className="rounded-2xl border border-rose-500/40 bg-rose-950/50 p-4 space-y-3"
+          >
+            <div className="space-y-1">
+              <p className="text-sm font-black text-rose-200">Excluir este treino livre?</p>
+              <p className="text-xs text-slate-300">
+                <strong>{run.customDescription || run.type || 'Corrida livre'}</strong>
+                {run.date ? ` · ${run.date.split('-').reverse().join('/')}` : ''}
+                {activityDistance(run) > 0 ? ` · ${activityDistance(run).toFixed(2).replace('.', ',')} km` : ''}
+                . Ele será removido permanentemente e deixará de contar nos volumes e métricas.
+              </p>
+            </div>
+            {deleteError && <p className="text-xs text-rose-300 font-semibold">{deleteError}</p>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => {
+                  setConfirmingDelete(false);
+                  setDeleteError('');
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-slate-200 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={async () => {
+                  setIsDeleting(true);
+                  setDeleteError('');
+                  try {
+                    await onDelete();
+                  } catch (err: any) {
+                    setDeleteError(err?.message || 'Não foi possível excluir este treino agora.');
+                    setIsDeleting(false);
+                  }
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black uppercase italic inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {isDeleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                {isDeleting ? 'Excluindo...' : 'Confirmar exclusão'}
+              </button>
+            </div>
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2">
           {stravaActivityRef ? (
             <a

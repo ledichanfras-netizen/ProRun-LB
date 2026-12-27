@@ -2,7 +2,7 @@ import {formatDistanceInput} from '../utils/formatDistance';
 import { RpeSelector } from './RpeSelector';
 import React, { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Play } from 'lucide-react';
+import { Loader2, Play, Trash2 } from 'lucide-react';
 import { Athlete, FreeRun } from '../types';
 import { useApp } from '../contexts/AppContext';
 import { GpsWorkoutTracker } from './GpsWorkoutTracker';
@@ -22,7 +22,7 @@ import { WorkoutWeatherField } from './WorkoutWeatherField';
 import { extractFirstCoordinate, hasWorkoutWeather, normalizeWorkoutWeather, type WorkoutWeather } from '../utils/workoutWeather';
 
 export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; compact?: boolean }) => {
-  const { athletePlans, saveFreeRun, saveCoachWorkoutFeedback, userRole, theme } = useApp();
+  const { athletePlans, saveFreeRun, deleteFreeRun, saveCoachWorkoutFeedback, userRole, theme } = useApp();
   const [mode, setMode] = useState<'gps' | 'manual' | null>(null);
   const [editingRun, setEditingRun] = useState<FreeRun | null>(null);
   const [title, setTitle] = useState('Corrida livre');
@@ -38,8 +38,11 @@ export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; c
   const [shareData, setShareData] = useState<WorkoutShareData | null>(null);
   const [route, setRoute] = useState<any>(null);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmDeleteRun, setConfirmDeleteRun] = useState<FreeRun | null>(null);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedShoeId, setSelectedShoeId] = useState('');
   const [weather, setWeather] = useState<WorkoutWeather | undefined>(undefined);
@@ -73,7 +76,8 @@ export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; c
     setDistanceEdited(false);setDistance(''); setDuration(''); setRpe(''); setObservations(''); setRoute(null);
     setSelectedShoeId(suggestShoeForWorkout(athlete.shoes, 'Corrida livre').shoe?.id || '');
     setWeather(undefined);
-    setError(''); setSuccess(false); setResume(false); setMode(next);
+    setConfirmDeleteRun(null);
+    setError(''); setSuccess(false); setStatusMessage(''); setResume(false); setMode(next);
   };
 
   const capture = (captured: any) => {
@@ -102,7 +106,7 @@ export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; c
     try {
       await saveFreeRun(athlete.id, run);
       if (!editingRun && (recoverable || route)) {clearActiveWorkoutBackup(); clearUnsavedRouteBackup();}
-      setMode(null); setSuccess(true); setRoute(null); setEditingRun(null); setSelectedShoeId(''); setWeather(undefined); setSelectedId(run.id);
+      setMode(null); setSuccess(true); setStatusMessage('Corrida salva e contabilizada nos treinos e métricas.'); setRoute(null); setEditingRun(null); setSelectedShoeId(''); setWeather(undefined); setSelectedId(run.id);
       if (post) setShareData(freeRunShareData(run,athlete));
     } catch (err) {
       console.warn('[FreeRunPanel] Erro ao salvar corrida livre:', err);
@@ -144,16 +148,58 @@ export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; c
     setDistanceEdited(false);setDistance(String(activityDistance(run))); setDuration(run.actualDuration || ''); setRpe(run.rpe !== undefined ? String(run.rpe) : ''); setHeartRate(run.avgHeartRate !== undefined ? String(run.avgHeartRate) : ''); setObservations(run.feedback || '');
     setSelectedShoeId(run.shoeId || '');
     setWeather(normalizeWorkoutWeather(run.gpsRoute?.weather || run.route?.weather));
-    setRoute(run.gpsRoute || run.route || null);setError('');setSuccess(false);setSelectedId(null);setMode('manual');
+    setRoute(run.gpsRoute || run.route || null);setConfirmDeleteRun(null);setError('');setSuccess(false);setStatusMessage('');setSelectedId(null);setMode('manual');
   };
+
+  const handleDeleteFreeRun = async (runToDelete: FreeRun) => {
+    if (saveLock.current) return;
+    saveLock.current = true;
+    setDeleting(true);
+    setError('');
+    try {
+      await deleteFreeRun(athlete.id, runToDelete.id);
+      setConfirmDeleteRun(null);
+      setSelectedId(null);
+      setEditingRun(null);
+      setMode(null);
+      setRoute(null);
+      setSuccess(true);
+      setStatusMessage('Treino livre excluído e métricas atualizadas.');
+    } catch (err: any) {
+      console.warn('[FreeRunPanel] Erro ao excluir corrida livre:', err);
+      const msg = err?.message || formatWorkoutSaveErrorMessage(err);
+      setError(msg);
+      throw err instanceof Error ? err : new Error(msg);
+    } finally {
+      saveLock.current = false;
+      setDeleting(false);
+    }
+  };
+
   const history = runs.length > 0 && <details className="w-full space-y-2" data-free-run-history>
     <summary className="text-[10px] font-black uppercase italic tracking-widest text-emerald-400 cursor-pointer p-2">Corridas livres registradas ({runs.length})</summary>
-    {[...runs].sort((a,b)=>(`${b.date} ${b.startTime || ''} ${b.createdAt || ''}`).localeCompare(`${a.date} ${a.startTime || ''} ${a.createdAt || ''}`)).map(run=><button type="button" key={run.id} onClick={()=>setSelectedId(run.id)} data-free-run-id={run.id} className="block w-full text-left break-words rounded-2xl border border-white/10 bg-white/5 p-4 text-slate-200 space-y-1">
-      <span className="block text-xs font-black uppercase italic text-white">{run.customDescription || 'Corrida livre'}</span>
-      <span className="block text-[10px] text-slate-400">{run.date?.split('-').reverse().join('/')} · {run.startTime || 'Horário não informado'}</span>
-      <span className="block text-xs font-bold">{activityDistance(run).toFixed(2).replace('.', ',')} km · {run.actualDuration || 'Tempo não informado'}{run.rpe !== undefined && ` · PSE ${run.rpe}`}</span>
-      <span className="block text-[9px] font-black uppercase italic text-emerald-400">Ver métricas · Editar · Postar</span>
-    </button>)}
+    {[...runs].sort((a,b)=>(`${b.date} ${b.startTime || ''} ${b.createdAt || ''}`).localeCompare(`${a.date} ${a.startTime || ''} ${a.createdAt || ''}`)).map(run=>(
+      <div key={run.id} className="rounded-2xl border border-white/10 bg-white/5 p-4 flex items-center justify-between gap-3">
+        <button type="button" onClick={()=>setSelectedId(run.id)} data-free-run-id={run.id} className="min-w-0 flex-1 text-left break-words text-slate-200 space-y-1 cursor-pointer">
+          <span className="block text-xs font-black uppercase italic text-white">{run.customDescription || run.type || 'Corrida livre'}</span>
+          <span className="block text-[10px] text-slate-400">{run.date?.split('-').reverse().join('/')} · {run.startTime || 'Horário não informado'}</span>
+          <span className="block text-xs font-bold">{activityDistance(run).toFixed(2).replace('.', ',')} km · {run.actualDuration || 'Tempo não informado'}{run.rpe !== undefined && ` · PSE ${run.rpe}`}</span>
+          <span className="block text-[9px] font-black uppercase italic text-emerald-400">Ver métricas · Editar · Excluir · Postar</span>
+        </button>
+        <button
+          type="button"
+          aria-label={`Excluir ${run.customDescription || run.type || 'corrida livre'}`}
+          onClick={() => {
+            setError('');
+            setConfirmDeleteRun(run);
+          }}
+          className="min-h-[44px] min-w-[44px] shrink-0 rounded-xl border border-rose-500/25 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 flex items-center justify-center cursor-pointer"
+          title="Excluir treino livre"
+        >
+          <Trash2 className="w-4 h-4" />
+        </button>
+      </div>
+    ))}
   </details>;
 
   return (
@@ -179,9 +225,60 @@ export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; c
         <p className="text-xs">Semana: {weeklyKm.toFixed(2).replace('.', ',')} km · Carga de hoje: {dailyLoad} UA</p>
         <p className="text-[10px] text-slate-400">Totais incluem os treinos prescritos e as corridas livres.</p>
       </div>}
-      {success && <p role="status" className="text-emerald-400 text-sm">Corrida salva e contabilizada nos treinos e métricas.</p>}
+      {success && <p role="status" className="text-emerald-400 text-sm">{statusMessage || 'Corrida salva e contabilizada nos treinos e métricas.'}</p>}
       {!mode && error && <p role="alert" className="text-red-400 text-sm">{error}</p>}
       {history}
+      {confirmDeleteRun && createPortal(
+        <div
+          role="alertdialog"
+          aria-modal="true"
+          aria-label="Confirmar exclusão do treino livre"
+          className="fixed inset-0 z-[10003] bg-black/75 flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-rose-500/35 bg-slate-900 p-5 space-y-4 shadow-2xl text-slate-200">
+            <div className="space-y-1.5">
+              <h3 className="text-base font-black uppercase italic text-rose-400">Excluir treino livre?</h3>
+              <p className="text-sm font-bold text-white break-words">
+                {confirmDeleteRun.customDescription || confirmDeleteRun.type || 'Corrida livre'}
+              </p>
+              <p className="text-xs text-slate-400">
+                {confirmDeleteRun.date?.split('-').reverse().join('/')}
+                {activityDistance(confirmDeleteRun) > 0
+                  ? ` · ${activityDistance(confirmDeleteRun).toFixed(2).replace('.', ',')} km`
+                  : ''}
+                {confirmDeleteRun.actualDuration ? ` · ${confirmDeleteRun.actualDuration}` : ''}
+              </p>
+              <p className="text-xs text-slate-300 pt-1">
+                Este treino será removido permanentemente e deixará de contabilizar nos volumes, gráficos e métricas.
+              </p>
+            </div>
+            {error && <p role="alert" className="text-xs text-rose-300 font-semibold">{error}</p>}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => {
+                  setConfirmDeleteRun(null);
+                  setError('');
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-white/15 bg-white/5 hover:bg-white/10 text-slate-200 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => void handleDeleteFreeRun(confirmDeleteRun).catch(() => {})}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black uppercase italic inline-flex items-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+                {deleting ? 'Excluindo...' : 'Confirmar exclusão'}
+              </button>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
       {mode && createPortal(<div role="dialog" aria-modal="true" aria-label={editingRun ? 'Editar corrida livre' : 'Registrar corrida livre'} className="fixed inset-0 z-[10001] bg-slate-950 overflow-y-auto p-4">
         <div className="max-w-lg mx-auto space-y-5">
           <button disabled={saving} className="text-slate-300 p-3" onClick={() => setMode(null)}>Fechar</button>
@@ -231,8 +328,22 @@ export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; c
             <label className="block text-slate-300">Observações<textarea aria-label="Observações" className="pro-input block w-full mt-2" value={observations} onChange={e => setObservations(e.target.value)} maxLength={3000} /></label>
             {error && <p role="alert" className="text-red-400">{error}</p>}
             {editingRun?.gpsRoute && <p className="text-[10px] text-slate-400">Corrigir os totais não altera o percurso e as parciais registrados pelo GPS.</p>}
-            {editingRun && <button type="button" disabled={saving} onClick={()=>save(false)} className="w-full bg-emerald-700 text-white rounded-xl p-4 font-black uppercase italic disabled:opacity-50">{saving ? 'Salvando…' : 'Salvar alterações'}</button>}
-            <button disabled={saving} onClick={() => save(true)} className="w-full bg-emerald-700 text-white rounded-xl p-4 font-bold disabled:opacity-50">{saving ? 'Salvando…' : editingRun ? 'Salvar e postar treino' : 'Postar treino'}</button>
+            {editingRun && <button type="button" disabled={saving || deleting} onClick={()=>save(false)} className="w-full bg-emerald-700 text-white rounded-xl p-4 font-black uppercase italic disabled:opacity-50">{saving ? 'Salvando…' : 'Salvar alterações'}</button>}
+            <button disabled={saving || deleting} onClick={() => save(true)} className="w-full bg-emerald-700 text-white rounded-xl p-4 font-bold disabled:opacity-50">{saving ? 'Salvando…' : editingRun ? 'Salvar e postar treino' : 'Postar treino'}</button>
+            {editingRun && (
+              <button
+                type="button"
+                disabled={saving || deleting}
+                onClick={() => {
+                  setError('');
+                  setConfirmDeleteRun(editingRun);
+                }}
+                className="w-full min-h-[44px] rounded-xl border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 p-3.5 text-xs font-black uppercase italic flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+                Excluir treino livre
+              </button>
+            )}
           </>}
         </div>
       </div>, document.body)}
@@ -245,6 +356,7 @@ export const FreeRunPanel = ({ athlete, compact = false }: { athlete: Athlete; c
           onClose={() => setSelectedId(null)}
           onEdit={() => edit(selected)}
           onPost={() => setShareData(freeRunShareData(selected, athlete))}
+          onDelete={() => handleDeleteFreeRun(selected)}
           canCoachReply={userRole === 'coach'}
           onSaveCoachFeedback={({ coachFeedback, coachReaction }) =>
             saveCoachWorkoutFeedback({

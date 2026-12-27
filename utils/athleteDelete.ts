@@ -148,16 +148,32 @@ begin
     delete from prorun_private.legacy_accounts where athlete_id = v_target.id;
   end if;
 
-  if to_regclass('public.cycle_reports') is not null then
-    delete from public.cycle_reports where athlete_id = v_target.id;
+  if to_regclass('public.cycle_reports') is not null and exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'cycle_reports' and column_name = 'athlete_id'
+  ) then
+    execute 'delete from public.cycle_reports where athlete_id = $1' using v_target.id;
   end if;
 
   if to_regclass('public.athlete_plans') is not null then
-    delete from public.athlete_plans where athlete_id = v_target.id or id = v_target.id;
+    if exists (
+      select 1 from information_schema.columns
+      where table_schema = 'public' and table_name = 'athlete_plans' and column_name = 'athlete_id'
+    ) then
+      execute 'delete from public.athlete_plans where athlete_id = $1' using v_target.id;
+    elsif exists (
+      select 1 from information_schema.columns
+      where table_schema = 'public' and table_name = 'athlete_plans' and column_name = 'id'
+    ) then
+      execute 'delete from public.athlete_plans where id = $1' using v_target.id;
+    end if;
   end if;
 
-  if to_regclass('public.subscriptions') is not null then
-    delete from public.subscriptions where athlete_id = v_target.id;
+  if to_regclass('public.subscriptions') is not null and exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'subscriptions' and column_name = 'athlete_id'
+  ) then
+    execute 'delete from public.subscriptions where athlete_id = $1' using v_target.id;
   end if;
 
   delete from public.athletes where id = v_target.id;
@@ -249,7 +265,14 @@ export async function performAthleteDeletion(id: string, deps: AthleteDeleteDeps
       return;
     } catch (rpcErr: any) {
       if (!isMissingRpcError(rpcErr)) {
-        throw new AthleteDeleteError(rpcErr?.message || 'Não foi possível excluir o atleta.');
+        const rpcMessage = String(rpcErr?.message || 'Não foi possível excluir o atleta.');
+        const isOutdatedRpcSchema = /column "id" does not exist/i.test(rpcMessage);
+        throw new AthleteDeleteError(
+          isOutdatedRpcSchema
+            ? 'A função de exclusão no Supabase precisa ser atualizada (copie e execute o SQL abaixo uma vez).'
+            : rpcMessage,
+          { needsSetup: isOutdatedRpcSchema, athleteId: id }
+        );
       }
       rpcMissing = true;
     }

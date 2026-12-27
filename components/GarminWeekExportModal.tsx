@@ -273,20 +273,33 @@ export const GarminWeekExportModal: React.FC<GarminWeekExportModalProps> = ({
             </div>
           ) : activeTab === 'fit' ? (
             <>
-              {/* Quick 3-step guide */}
-              <div className={`p-3.5 rounded-2xl border text-xs leading-relaxed space-y-1 ${
+              {/* Quick 3-step guide + Garmin Connect warning */}
+              <div className={`p-3.5 rounded-2xl border text-xs leading-relaxed space-y-2 ${
                 isLight
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                  : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-100'
+                  ? 'bg-amber-50 border-amber-300 text-amber-950'
+                  : 'bg-amber-500/10 border-amber-500/40 text-amber-100'
               }`}>
-                <p className="font-black uppercase text-[10px] tracking-wider text-emerald-600 dark:text-emerald-400">
-                  Como colocar no relógio Garmin
+                <p className="font-black uppercase text-[10px] tracking-wider text-amber-700 dark:text-amber-300">
+                  Atenção: não use &ldquo;Importar Dados&rdquo; do site Garmin Connect
                 </p>
-                <p>
-                  Conecte o relógio no computador, copie os arquivos <strong>.FIT</strong> para a pasta{' '}
-                  <strong>GARMIN/NewFiles</strong> e desconecte. Os treinos aparecem prontos em{' '}
-                  <strong>Treinos</strong> com etapas e metas de ritmo.
+                <p className="text-[11px]">
+                  O site do Garmin Connect só aceita <strong>atividades já realizadas</strong> naquela tela — por isso recusa arquivos <strong>.FIT</strong> de treino planejado. Use um destes dois caminhos:
                 </p>
+                <ul className="list-disc list-inside space-y-0.5 text-[11px]">
+                  <li><strong>Pelo computador (cabo USB):</strong> copie os arquivos <strong>.FIT</strong> direto para a pasta <strong>GARMIN/NewFiles</strong> do relógio.</li>
+                  <li><strong>Pelo celular (sem cabo):</strong> use a aba <strong>Intervals.icu (Sem cabo)</strong>, que envia direto para o calendário do Garmin Connect e para o relógio.</li>
+                </ul>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('intervals')}
+                  className={`mt-1 px-3 py-1.5 rounded-lg text-[11px] font-black uppercase tracking-wide border transition-colors cursor-pointer ${
+                    isLight
+                      ? 'bg-white border-amber-300 text-amber-900 hover:bg-amber-100'
+                      : 'bg-amber-500/20 border-amber-400/50 text-amber-200 hover:bg-amber-500/30'
+                  }`}
+                >
+                  Ir para Intervals.icu (Sem cabo)
+                </button>
               </div>
 
               {/* Primary ZIP Download */}

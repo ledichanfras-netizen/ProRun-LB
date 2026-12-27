@@ -144,4 +144,24 @@ test('DELETE_ATHLETE_RPC_SQL defines prorun_delete_athlete safely', () => {
   assert.match(DELETE_ATHLETE_RPC_SQL, /create or replace function public\.prorun_delete_athlete/i);
   assert.match(DELETE_ATHLETE_RPC_SQL, /revoke all on function public\.prorun_delete_athlete/i);
   assert.match(DELETE_ATHLETE_RPC_SQL, /grant execute on function public\.prorun_delete_athlete\(text\) to authenticated/i);
+  assert.doesNotMatch(DELETE_ATHLETE_RPC_SQL, /or id = v_target\.id/i);
+  assert.match(DELETE_ATHLETE_RPC_SQL, /information_schema\.columns/i);
+});
+
+test('marks needsSetup true when outdated RPC fails with column "id" does not exist', async () => {
+  const deps = createDeps({
+    deleteViaRpc: async () => {
+      throw new Error('column "id" does not exist');
+    },
+  });
+
+  await assert.rejects(
+    () => performAthleteDeletion('qa-0', deps),
+    (err: unknown) => {
+      assert.ok(err instanceof AthleteDeleteError);
+      assert.equal(err.needsSetup, true);
+      assert.match(err.message, /atualizada/i);
+      return true;
+    }
+  );
 });

@@ -361,8 +361,8 @@ export function extractBest1kFromActivity(
     distKm >= 0.98 &&
     distKm <= 1.35 &&
     totalSec > 0 &&
-    Array.isArray(route.points) &&
-    route.points.length >= 2
+    ((Array.isArray(route.points) && route.points.length >= 2) ||
+      (typeof route.polyline === 'string' && route.polyline.trim().length > 0))
   ) {
     const estimated1kSec = totalSec / distKm;
     if (estimated1kSec >= MIN_VALID_1K_SECONDS && estimated1kSec <= MAX_VALID_1K_SECONDS) {

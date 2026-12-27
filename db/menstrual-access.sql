@@ -69,6 +69,9 @@ CREATE OR REPLACE FUNCTION prorun_private.strip_cycle_json(value jsonb) RETURNS 
 LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $$
 DECLARE result jsonb;
 BEGIN
+ IF value IS NULL OR strpos(lower(value::text),'menstrual')=0 THEN
+   RETURN value;
+ END IF;
  IF jsonb_typeof(value)='object' THEN
    SELECT coalesce(jsonb_object_agg(key,prorun_private.strip_cycle_json(val)),'{}'::jsonb) INTO result FROM jsonb_each(value) AS e(key,val) WHERE lower(key) NOT LIKE 'menstrual%';
    RETURN result;

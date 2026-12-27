@@ -489,7 +489,12 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
         onNotify?.('Strava sincronizado', `${payload.title} (${formatDistance(payload.distanceKm)} km) importado.`, 'success');
       }
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Erro ao importar atividade do Strava.');
+      const raw = String(err?.message || '');
+      setErrorMsg(
+        /statement timeout/i.test(raw)
+          ? 'O banco de dados demorou demais para salvar este treino. Tente novamente em alguns segundos.'
+          : raw || 'Erro ao importar atividade do Strava.'
+      );
     } finally {
       setBusyKey(null);
     }
@@ -546,7 +551,12 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
       }
       setSuccessMsg(`${count} ${count === 1 ? 'atividade importada' : 'atividades importadas'} do Strava.`);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Erro ao sincronizar atividades.');
+      const raw = String(err?.message || '');
+      setErrorMsg(
+        /statement timeout/i.test(raw)
+          ? 'O banco de dados demorou demais para salvar os treinos. Tente novamente em alguns segundos.'
+          : raw || 'Erro ao sincronizar atividades.'
+      );
     } finally {
       setBusyKey(null);
     }

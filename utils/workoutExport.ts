@@ -336,7 +336,7 @@ export function buildStravaActivityToRouteData(
 
   const sampledPoints: [number, number][] = [];
   if (decodedPoints.length > 0) {
-    const step = Math.max(1, Math.floor(decodedPoints.length / 800));
+    const step = Math.max(1, Math.floor(decodedPoints.length / 250));
     for (let i = 0; i < decodedPoints.length; i += step) {
       sampledPoints.push(decodedPoints[i]);
     }
@@ -421,12 +421,12 @@ export function buildStravaActivityToRouteData(
       }
 
       telemetrySamples.push({
-        distanceKm: currKm,
-        durationSeconds: currSec,
+        distanceKm: Number(currKm.toFixed(3)),
+        durationSeconds: Math.round(currSec),
         paceSeconds: currKm > 0 ? Math.round(currSec / currKm) : 0,
         paceFormatted: formatPace(currSec, currKm),
         cadenceSpm: cad ?? null,
-        altitudeMeters: Number.isFinite(altStream[i]) ? altStream[i] : undefined,
+        altitudeMeters: Number.isFinite(altStream[i]) ? Number(altStream[i].toFixed(1)) : undefined,
         calories: calculateRunningCalories(weightKg, currKm),
         heartRate: Number.isFinite(hr) && hr > 0 ? Math.round(hr) : undefined,
       });
@@ -481,7 +481,7 @@ export function buildStravaActivityToRouteData(
     cadenceSource: avgCadence ? 'gpx' : undefined,
     calories,
     kmSplits: kmSplits.length > 0 ? kmSplits : undefined,
-    telemetrySamples: telemetrySamples.length > 0 ? compactWorkoutTelemetry(telemetrySamples) : undefined,
+    telemetrySamples: telemetrySamples.length > 0 ? compactWorkoutTelemetry(telemetrySamples, 180) : undefined,
     source: 'strava_sync',
     recordedAt: activity?.start_date || new Date().toISOString(),
     stravaActivityId: Number(activity?.id) || undefined,

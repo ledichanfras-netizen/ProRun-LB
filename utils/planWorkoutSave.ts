@@ -1,7 +1,8 @@
 import type { AthletePlan, Exercise, FreeRun, RunningShoe } from '../types';
 import type { MenstrualPhase } from './menstrualReadiness';
 import { safeDeepClone } from './helpers';
-import { hasRecordedGpsRoute } from './gpsUtils';
+import { encodePolyline, hasRecordedGpsRoute } from './gpsUtils';
+import { compactWorkoutTelemetry } from './runningMetrics';
 import { formatShoeLabel } from './shoeUtils';
 import { isInvalidRefreshTokenError } from './authStorage';
 import { hasWorkoutWeather, normalizeWorkoutWeather, type WorkoutWeather } from './workoutWeather';
@@ -11,6 +12,90 @@ import {
   swapWorkoutsInPlan,
   WEEK_DAYS,
 } from './planSchedule';
+
+const MAX_DB_TELEMETRY_SAMPLES = 150;
+const MAX_DB_POLYLINE_POINTS = 250;
+
+export function compactRouteForDatabase<T>(route: T): T {
+  if (!route || typeof route !== 'object') return route;
+  const record = route as Record<string, any>;
+  let next: Record<string, any> | null = null;
+
+  const ensureNext = () => {
+    if (!next) next = { ...record };
+    return next;
+  };
+
+  const hasPolyline = typeof record.polyline === 'string' && record.polyline.trim().length > 0;
+  const points = Array.isArray(record.points) ? record.points : null;
+
+  if (points && points.length > 0) {
+    if (hasPolyline) {
+      delete ensureNext().points;
+    } else if (points.length >= 2) {
+      const validPoints = points.filter(
+        (pt: any): pt is [number, number] =>
+          Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1])
+      );
+      if (validPoints.length >= 2) {
+        const sampled: [number, number][] = [];
+        const step = Math.max(1, Math.floor(validPoints.length / MAX_DB_POLYLINE_POINTS));
+        for (let i = 0; i < validPoints.length; i += step) {
+          sampled.push(validPoints[i]);
+        }
+        const last = validPoints[validPoints.length - 1];
+        const tail = sampled[sampled.length - 1];
+        if (!tail || tail[0] !== last[0] || tail[1] !== last[1]) {
+          sampled.push(last);
+        }
+        const draft = ensureNext();
+        draft.polyline = encodePolyline(sampled);
+        delete draft.points;
+      }
+    }
+  }
+
+  if (Array.isArray(record.telemetrySamples) && record.telemetrySamples.length > MAX_DB_TELEMETRY_SAMPLES) {
+    ensureNext().telemetrySamples = compactWorkoutTelemetry(record.telemetrySamples, MAX_DB_TELEMETRY_SAMPLES);
+  }
+
+  return (next ?? route) as T;
+}
+
+export function compactPlanRoutesForDatabase<T>(plan: T): T {
+  if (!plan || typeof plan !== 'object') return plan;
+  const record = plan as Record<string, any>;
+  const weeks = Array.isArray(record.weeks)
+    ? record.weeks.map((week: any) => {
+        if (!week || !Array.isArray(week.workouts)) return week;
+        let changed = false;
+        const workouts = week.workouts.map((workout: any) => {
+          if (!workout?.gpsRoute) return workout;
+          const compacted = compactRouteForDatabase(workout.gpsRoute);
+          if (compacted !== workout.gpsRoute) {
+            changed = true;
+            return { ...workout, gpsRoute: compacted };
+          }
+          return workout;
+        });
+        return changed ? { ...week, workouts } : week;
+      })
+    : record.weeks;
+
+  const freeRuns = Array.isArray(record.freeRuns)
+    ? record.freeRuns.map((run: any) => {
+        if (!run?.gpsRoute) return run;
+        const compacted = compactRouteForDatabase(run.gpsRoute);
+        return compacted !== run.gpsRoute ? { ...run, gpsRoute: compacted } : run;
+      })
+    : record.freeRuns;
+
+  return {
+    ...record,
+    ...(weeks !== record.weeks ? { weeks } : {}),
+    ...(freeRuns !== record.freeRuns ? { freeRuns } : {}),
+  } as T;
+}
 
 export interface WorkoutExecutionPatch {
   completed: boolean;
@@ -311,7 +396,7 @@ export function buildAuthoritativeWorkoutPlanUpdate(params: {
     return updatedWeek;
   });
 
-  const cleanPlanForDb = sanitizeJsonPayload(planForDb);
+  const cleanPlanForDb = sanitizeJsonPayload(compactPlanRoutesForDatabase(planForDb));
   const planForUi = hydratePlanForUi(cleanPlanForDb, fallbackPlan);
 
   return {
@@ -339,7 +424,7 @@ export function buildAuthoritativeFreeRunPlan(params: {
   if (index >= 0) freeRuns[index] = cleanRun;
   else freeRuns.push(cleanRun);
 
-  const planForDb = sanitizeJsonPayload({ ...basePlan, freeRuns });
+  const planForDb = sanitizeJsonPayload(compactPlanRoutesForDatabase({ ...basePlan, freeRuns }));
   const planForUi = hydratePlanForUi(planForDb, fallbackPlan);
 
   return { planForDb, planForUi };

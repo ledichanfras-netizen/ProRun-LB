@@ -407,3 +407,85 @@ test('Strava export metadata inside gpsRoute passes guard_plan_write and is pres
   assert.equal(afterClearingShoe.updatedWorkout.gpsRoute.stravaExportedId, 12345678);
 });
 
+test('compacts oversized GPS points and telemetrySamples across new and existing routes before DB upsert', () => {
+  const bigPoints: [number, number][] = Array.from({ length: 800 }, (_, i) => [
+    -23.5 - i * 0.0001,
+    -46.6 - i * 0.0001,
+  ]);
+  const bigTelemetry = Array.from({ length: 1200 }, (_, i) => ({
+    distanceKm: Number((i * 0.006).toFixed(3)),
+    durationSeconds: i,
+    paceSeconds: 300,
+    paceFormatted: '05:00',
+    heartRate: 145 + (i % 35),
+    altitudeMeters: 750 + (i % 10),
+  }));
+
+  const legacyDbPlan = {
+    weeks: [
+      {
+        id: 'w1',
+        phase: 'Base',
+        weekNumber: 1,
+        totalVolume: 10,
+        actualVolume: 8,
+        isVisible: true,
+        workouts: [
+          {
+            day: 'Terça-feira',
+            type: 'Rodagem',
+            distance: 10,
+            completed: true,
+            actualDistance: 8,
+            gpsRoute: {
+              points: bigPoints,
+              telemetrySamples: bigTelemetry,
+              totalDistanceKm: 8,
+              totalDurationSeconds: 1200,
+              avgPace: '05:00',
+              source: 'strava_sync',
+            },
+          },
+        ],
+      },
+    ],
+    freeRuns: [],
+  };
+
+  const { planForDb } = buildAuthoritativeFreeRunPlan({
+    dbPlan: legacyDbPlan,
+    fallbackPlan: legacyDbPlan as unknown as AthletePlan,
+    run: {
+      id: 'strava_999',
+      day: '',
+      date: '2026-12-24',
+      type: 'Intervalado',
+      customDescription: '2km aq + 4x800m',
+      completed: true,
+      actualDistance: 7.96,
+      actualDuration: '16:41',
+      gpsRoute: {
+        polyline: 'mockpoly',
+        points: bigPoints,
+        telemetrySamples: bigTelemetry,
+        totalDistanceKm: 7.96,
+        totalDurationSeconds: 1001,
+        avgPace: '02:06',
+        source: 'strava_sync',
+      },
+    } as FreeRun,
+  });
+
+  assertPassesLiveGuardPlanWrite(legacyDbPlan, planForDb);
+
+  const existingRoute = planForDb.weeks[0].workouts[0].gpsRoute;
+  assert.equal(existingRoute.points, undefined);
+  assert.ok(typeof existingRoute.polyline === 'string' && existingRoute.polyline.length > 0);
+  assert.ok(existingRoute.telemetrySamples.length <= 150);
+
+  const newRunRoute = planForDb.freeRuns[0].gpsRoute;
+  assert.equal(newRunRoute.points, undefined);
+  assert.equal(newRunRoute.polyline, 'mockpoly');
+  assert.ok(newRunRoute.telemetrySamples.length <= 150);
+  assert.equal(hasRecordedGpsRoute(newRunRoute), true);
+});

@@ -5,6 +5,8 @@ import {PortalScheduleStatus} from '../components/PortalScheduleStatus';
 import { formatDistance, formatDistanceInput } from '../utils/formatDistance';
 import { RunRouteDetails } from '../components/RunRouteDetails';
 import { activityDistance, freeRunsInWeek, getActivityWeeks, getTrainingActivities, weekStart } from '../utils/trainingActivities';
+import { ModalityVolumeStrip } from '../components/ModalityVolumeBreakdown';
+import { computeCycleModalityVolumes, computeWeekModalityVolumes, getModalitySummaryItems } from '../utils/sportModality';
 import { findWorkoutSlotForDate, resolveWeekCalendarStart, resolveWorkoutDate } from '../utils/planSchedule';
 import {MenstrualReadinessFields,MenstrualReadinessSummary} from '../components/MenstrualReadiness';
 import {normalizeMenstrualReadiness,type MenstrualReadiness,type MenstrualPhase} from '../utils/menstrualReadiness';
@@ -3353,6 +3355,13 @@ const AthletePortal: React.FC = () => {
             }
             return acc;
           }, 0);
+          const weekFreeRuns = athletePlan
+            ? freeRunsInWeek(
+                athletePlan,
+                w.calendarStartDate || (athletePlan.startDate ? getWorkoutDateString(athletePlan.startDate, w.weekNumber - 1, 0) : '')
+              )
+            : [];
+          const modalities = computeWeekModalityVolumes(w, weekFreeRuns);
           const kmReal = Math.round(real * 10) / 10;
           const kmPlanejado = Math.round(planned * 10) / 10;
           return {
@@ -3360,19 +3369,24 @@ const AthletePortal: React.FC = () => {
             kmReal,
             kmPlanejado,
             pct: kmPlanejado > 0 ? Math.round((kmReal / kmPlanejado) * 100) : null,
+            modalities,
           };
         });
+        const cycleModalities = computeCycleModalityVolumes(athletePlan, { visibleOnly: true });
         const evolutionBarSize = weeklyEvolutionData.length <= 3 ? 28 : weeklyEvolutionData.length <= 6 ? 20 : weeklyEvolutionData.length <= 10 ? 14 : 10;
 
         return (
           <div className={`rounded-[2rem] p-6 sm:p-8 border shadow-sm transition-all ${
             isLight ? 'bg-white border-slate-100' : 'bg-slate-900 border-slate-800'
           }`}>
-            <h3 className={`font-black text-sm uppercase italic tracking-tighter mb-6 flex items-center gap-2 ${
-              isLight ? 'text-slate-800' : 'text-white'
-            }`}>
-              <TrendingUp className="text-emerald-500 w-5 h-5" /> Sua Evolução Semanal
-            </h3>
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-6">
+              <h3 className={`font-black text-sm uppercase italic tracking-tighter flex items-center gap-2 ${
+                isLight ? 'text-slate-800' : 'text-white'
+              }`}>
+                <TrendingUp className="text-emerald-500 w-5 h-5" /> Sua Evolução Semanal
+              </h3>
+              <ModalityVolumeStrip breakdown={cycleModalities} isLight={isLight} variant="compact" />
+            </div>
 
             <div className="min-h-[260px] w-full" style={{ height: 260, width: '100%', minWidth: 0 }}>
               <ResponsiveContainer width="100%" height="100%" minWidth={0}>
@@ -3430,6 +3444,20 @@ const AthletePortal: React.FC = () => {
                             </span>
                             <span className="font-black tabular-nums">{row.kmReal} KM</span>
                           </p>
+                          {row.modalities?.hasMultisport && (
+                            <div className={`pt-1 mt-1 border-t space-y-0.5 text-[10px] tabular-nums ${
+                              isLight ? 'border-slate-100 text-slate-600' : 'border-slate-800 text-slate-300'
+                            }`}>
+                              {getModalitySummaryItems(row.modalities).map((item) => (
+                                <p key={item.modality} className="flex items-center justify-between gap-4">
+                                  <span>{item.label}</span>
+                                  <span className="font-black">
+                                    {formatDistance(item.actualKm)}/{formatDistance(item.plannedKm)} km
+                                  </span>
+                                </p>
+                              ))}
+                            </div>
+                          )}
                           {row.pct !== null && (
                             <p className={`pt-1 mt-1 border-t flex items-center justify-between gap-4 text-[10px] ${
                               isLight ? 'border-slate-100 text-slate-500' : 'border-slate-800 text-slate-400'

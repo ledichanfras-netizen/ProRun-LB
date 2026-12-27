@@ -39,6 +39,13 @@ import {
   parseDurationTextToSeconds,
   parseTcxWorkout,
 } from '../utils/workoutExport';
+import {
+  areModalitiesCompatible,
+  formatModalityPace,
+  getFreeWorkoutButtonLabel,
+  getModalityLabel,
+  resolveSportModality,
+} from '../utils/sportModality';
 import { extractFirstCoordinate, fetchWorkoutWeather } from '../utils/workoutWeather';
 
 async function attachAutoWeather(routeData: any, date?: string, startTime?: string) {
@@ -212,7 +219,8 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
   }, [plan]);
 
   const findScheduledMatchForDate = useCallback(
-    (dateStr: string) => {
+    (dateStr: string, activityTypeOrSport?: string, activityTitle?: string) => {
+      const targetModality = resolveSportModality(activityTypeOrSport, activityTitle);
       const weeks = plan?.weeks || [];
       for (let wIdx = 0; wIdx < weeks.length; wIdx++) {
         const week = weeks[wIdx];
@@ -228,9 +236,10 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
               : baseStart
                 ? getWorkoutDateString(baseStart, week.calendarStartDate ? 0 : wIdx, dIdx)
                 : '';
-          if (wDate === dateStr) {
-            return { weekIndex: wIdx, dayIndex: dIdx, workout: w };
-          }
+          if (wDate !== dateStr) continue;
+          const scheduledModality = resolveSportModality(w.type, w.customDescription);
+          if (!areModalitiesCompatible(targetModality, scheduledModality)) continue;
+          return { weekIndex: wIdx, dayIndex: dIdx, workout: w };
         }
       }
       return null;
@@ -375,7 +384,7 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
         const parsed = parseGpxFile(text, athlete.weight || 70);
         const meta = extractGpxMetadata(text);
         title = meta.title || title;
-        workoutType = inferWorkoutTypeFromStrava('Run', title);
+        workoutType = inferWorkoutTypeFromStrava(meta.sportType || 'Run', title);
         date = meta.date || date;
         startTime = meta.startTime;
         distanceKm = parsed.totalDistanceKm;
@@ -386,7 +395,7 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
 
       routeData = await attachAutoWeather(routeData, date, startTime);
 
-      const match = findScheduledMatchForDate(date);
+      const match = findScheduledMatchForDate(date, workoutType, title);
       if (match) {
         await onImportIntoScheduledWorkout({
           weekIndex: match.weekIndex,
@@ -453,7 +462,10 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
         payload.date,
         payload.startTime
       );
-      const match = mode === 'auto' ? findScheduledMatchForDate(payload.date) : null;
+      const match =
+        mode === 'auto'
+          ? findScheduledMatchForDate(payload.date, payload.workoutType || payload.sportType, payload.title)
+          : null;
 
       if (match) {
         await onImportIntoScheduledWorkout({
@@ -518,7 +530,11 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
           payload.date,
           payload.startTime
         );
-        const match = findScheduledMatchForDate(payload.date);
+        const match = findScheduledMatchForDate(
+          payload.date,
+          payload.workoutType || payload.sportType,
+          payload.title
+        );
         if (match) {
           await onImportIntoScheduledWorkout({
             weekIndex: match.weekIndex,
@@ -926,8 +942,15 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
                 <div className="space-y-2.5">
                   {activities.map((act) => {
                     const already = importedStravaIds.has(act.stravaActivityId);
-                    const match = findScheduledMatchForDate(act.date);
+                    const actModality = resolveSportModality(act.sportType, act.name);
+                    const match = findScheduledMatchForDate(act.date, act.workoutTypeSuggestion || act.sportType, act.name);
                     const isBusy = busyKey === `import-${act.stravaActivityId}`;
+                    const paceOrSpeedLabel = formatModalityPace(
+                      act.durationSeconds,
+                      act.distanceKm,
+                      actModality,
+                      act.avgPace
+                    );
 
                     return (
                       <div
@@ -946,17 +969,17 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
                               </>
                             )}
                             <span aria-hidden="true">·</span>
-                            <span>{act.sportType}</span>
+                            <span>{getModalityLabel(actModality)}</span>
                           </div>
                           <p className="text-sm font-bold truncate">{act.name}</p>
                           <div className="flex items-center gap-2 text-xs font-semibold tabular-nums flex-wrap">
                             <span className="text-emerald-600 dark:text-emerald-400">{formatDistance(act.distanceKm)} km</span>
                             <span aria-hidden="true">·</span>
                             <span>{formatDuration(act.durationSeconds)}</span>
-                            {act.distanceKm > 0 && (
+                            {paceOrSpeedLabel && (
                               <>
                                 <span aria-hidden="true">·</span>
-                                <span>{act.avgPace}/km</span>
+                                <span>{paceOrSpeedLabel}</span>
                               </>
                             )}
                             {act.avgHeartRate && (
@@ -997,7 +1020,7 @@ export const StravaSyncModal: React.FC<StravaSyncModalProps> = ({
                                     : 'bg-emerald-600 hover:bg-emerald-500 border-emerald-600 text-white'
                                 }`}
                               >
-                                {isBusy ? 'Importando...' : match ? 'Como corrida livre' : 'Importar treino'}
+                                {isBusy ? 'Importando...' : match ? getFreeWorkoutButtonLabel(actModality) : 'Importar treino'}
                               </button>
                             </>
                           )}

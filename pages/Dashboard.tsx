@@ -4,6 +4,8 @@ import { MonthlyReportModal } from '../components/MonthlyReportModal';
 import { AnnualReportModal } from '../components/AnnualReportModal';
 import { VolumeControlPanel } from '../components/VolumeControlPanel';
 import { activityDistance, getTrainingActivities, weekStart } from '../utils/trainingActivities';
+import { ModalityVolumeStrip } from '../components/ModalityVolumeBreakdown';
+import { computeCycleModalityVolumes } from '../utils/sportModality';
 import { getTodayDateString } from '../utils/time';
 import { MenstrualReadinessSummary } from '../components/MenstrualReadiness';
 import { selectPortalSchedule } from '../utils/portalSchedule';
@@ -130,6 +132,11 @@ export default function Dashboard() {
   const athletePlan = useMemo(
     () => (currentAthleteId ? athletePlans[currentAthleteId] : null),
     [currentAthleteId, athletePlans]
+  );
+
+  const cycleModalities = useMemo(
+    () => computeCycleModalityVolumes(athletePlan, { visibleOnly: true }),
+    [athletePlan]
   );
 
   const portalSchedule = useMemo(
@@ -730,21 +737,24 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className={`p-5 rounded-3xl border shadow-sm flex items-center justify-between gap-3 ${surface}`}>
-          <div className="min-w-0 flex-1">
-            <p className={`text-xs font-bold ${muted}`}>Volume no ciclo</p>
-            <p className="text-3xl font-black tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">
-              {metrics.totalVolumeCompleted.toFixed(1)} <span className="text-sm font-bold">km</span>
-            </p>
-            <p className={`text-[11px] tabular-nums mt-1 ${muted}`}>
-              {metrics.totalVolumePlanned > 0
-                ? `de ${metrics.totalVolumePlanned.toFixed(1)} km previstos`
-                : 'Total acumulado no ciclo'}
-            </p>
+        <div className={`p-5 rounded-3xl border shadow-sm flex flex-col justify-between gap-2 ${surface}`}>
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className={`text-xs font-bold ${muted}`}>Volume no ciclo</p>
+              <p className="text-3xl font-black tabular-nums text-emerald-600 dark:text-emerald-400 mt-1">
+                {metrics.totalVolumeCompleted.toFixed(1)} <span className="text-sm font-bold">km</span>
+              </p>
+              <p className={`text-[11px] tabular-nums mt-1 ${muted}`}>
+                {metrics.totalVolumePlanned > 0
+                  ? `de ${metrics.totalVolumePlanned.toFixed(1)} km previstos`
+                  : 'Total acumulado no ciclo'}
+              </p>
+            </div>
+            <div className="bg-emerald-500/10 p-3 rounded-2xl text-emerald-600 dark:text-emerald-400 shrink-0">
+              <Clock className="w-6 h-6" />
+            </div>
           </div>
-          <div className="bg-emerald-500/10 p-3 rounded-2xl text-emerald-600 dark:text-emerald-400 shrink-0">
-            <Clock className="w-6 h-6" />
-          </div>
+          <ModalityVolumeStrip breakdown={cycleModalities} isLight={isLight} variant="summary" />
         </div>
 
         <div className={`p-5 rounded-3xl border shadow-sm flex items-center justify-between gap-3 ${surface}`}>

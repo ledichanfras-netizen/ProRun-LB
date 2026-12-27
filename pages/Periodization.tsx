@@ -16,6 +16,8 @@ import {inspectPrescription} from '../utils/prescriptionIntelligence';
 import {syncPlanWorkoutDates,swapWorkoutsInPlan,findWorkoutSlotForDate,resolveWeekCalendarStart,resolveWorkoutDate} from '../utils/planSchedule';
 import {AthletePhoto} from '../components/AthletePhoto';
 import { activityDistance, freeRunsInWeek } from '../utils/trainingActivities';
+import { ModalityVolumeStrip } from '../components/ModalityVolumeBreakdown';
+import { computeWeekModalityVolumes } from '../utils/sportModality';
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
@@ -1097,7 +1099,10 @@ const Periodization: React.FC = () => {
                       <span className="font-black text-amber-400 text-[10px] uppercase tracking-widest border border-amber-500/20 px-2 py-0.5 rounded-lg italic">SEMANA {week.weekNumber}</span>
                       <span className="text-slate-400 text-[10px] font-black uppercase tracking-tighter italic">{week.phase}</span>
                     </div>
-                    <span className="text-xs font-bold text-slate-300">Volume Planejado: {week.totalVolume || 0} KM</span>
+                    <div className="flex flex-col items-end gap-1">
+                      <span className="text-xs font-bold text-slate-300">Volume Planejado: {week.totalVolume || 0} KM</span>
+                      <ModalityVolumeStrip breakdown={computeWeekModalityVolumes(week)} variant="compact" />
+                    </div>
                   </div>
                   <div className="p-4 grid grid-cols-1 md:grid-cols-2 gap-3">
                     {week.workouts.map((workout: any, dIdx: number) => (
@@ -1434,8 +1439,10 @@ const Periodization: React.FC = () => {
                           return acc;
                         }, 0);
                         const fPlanned = Math.round(plannedKm * 10) / 10;
-                        const freeKm = freeRunsInWeek(fullPlan, week.calendarStartDate||getWorkoutDateString(fullPlan.startDate || getTodayDateString(), weekIndex, 0)).reduce((sum, run) => sum + activityDistance(run), 0);
+                        const weekFreeRuns = freeRunsInWeek(fullPlan, week.calendarStartDate||getWorkoutDateString(fullPlan.startDate || getTodayDateString(), weekIndex, 0));
+                        const freeKm = weekFreeRuns.reduce((sum, run) => sum + activityDistance(run), 0);
                         const fReal = Math.round((realKm + freeKm) * 10) / 10;
+                        const weekModalities = computeWeekModalityVolumes(week, weekFreeRuns);
                         return (
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="text-slate-400 text-[9px] md:text-[10px] font-black uppercase tracking-tighter italic flex items-center gap-1" title="Volume Planejado">
@@ -1446,6 +1453,7 @@ const Periodization: React.FC = () => {
                                 <CheckCircle className="w-3 h-3 text-emerald-400" /> Real: {fReal} KM
                               </span>
                             )}
+                            <ModalityVolumeStrip breakdown={weekModalities} variant="compact" className="w-full" />
                           </div>
                         );
                       })()}

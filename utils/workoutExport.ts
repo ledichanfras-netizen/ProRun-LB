@@ -68,9 +68,28 @@ export function inferTcxSport(workoutType?: string): 'Running' | 'Biking' | 'Oth
 export function inferWorkoutTypeFromStrava(sportType?: string, name?: string): WorkoutType {
   const sport = String(sportType || '').toLowerCase();
   const title = String(name || '').toLowerCase();
-  if (sport.includes('swim')) return 'Natação';
-  if (sport.includes('ride') || sport.includes('cycling')) return 'Ciclismo';
-  if (sport.includes('weight') || sport.includes('strength') || sport.includes('workout')) return 'Fortalecimento';
+  if (sport.includes('swim') || sport.includes('openwater') || sport.includes('pool')) return 'Natação';
+  if (
+    sport.includes('ride') ||
+    sport.includes('cycling') ||
+    sport.includes('bike') ||
+    sport.includes('handcycle') ||
+    sport.includes('velomobile')
+  ) {
+    return 'Ciclismo';
+  }
+  if (sport.includes('weight') || sport.includes('strength') || sport.includes('workout')) {
+    if (title.includes('nataç') || title.includes('natac') || title.includes('swim') || title.includes('piscina')) {
+      return 'Natação';
+    }
+    if (title.includes('bike') || title.includes('pedal') || title.includes('ciclismo') || title.includes('rolo')) {
+      return 'Ciclismo';
+    }
+    return 'Fortalecimento';
+  }
+  if (title.includes('duatlo') || title.includes('duathlon') || title.includes('triatlo') || title.includes('triathlon') || title.includes('brick') || title.includes('transiç') || title.includes('transic')) {
+    return 'Transição';
+  }
   if (title.includes('prova') || title.includes('race') || title.includes('maratona') || title.includes('meia')) return 'Prova';
   if (title.includes('long') || title.includes('longão') || title.includes('longao')) return 'Longão';
   if (title.includes('tiro') || title.includes('interval') || title.includes('vo2')) return 'Intervalado';
@@ -521,6 +540,7 @@ function formatLocalDateParts(isoOrRaw?: string): { date?: string; startTime?: s
 
 export function extractGpxMetadata(gpxXmlText: string): {
   title?: string;
+  sportType?: string;
   date?: string;
   startTime?: string;
 } {
@@ -532,11 +552,14 @@ export function extractGpxMetadata(gpxXmlText: string): {
       ? unescapeXml(metaMatch[1])
       : undefined;
 
+  const trkTypeMatch = gpxXmlText.match(/<trk\b[\s\S]*?<type>([\s\S]*?)<\/type>/i);
+  const sportType = trkTypeMatch?.[1] ? unescapeXml(trkTypeMatch[1]) : undefined;
+
   const firstTrkptTime = gpxXmlText.match(/<trkpt\b[\s\S]*?<time>([\s\S]*?)<\/time>/i)?.[1];
   const anyTime = firstTrkptTime || readTagValue(gpxXmlText, 'time');
   const { date, startTime } = formatLocalDateParts(anyTime);
 
-  return { title, date, startTime };
+  return { title, sportType, date, startTime };
 }
 
 export interface ParsedTcxImport {
@@ -565,7 +588,13 @@ export function parseTcxWorkout(tcxText: string, weightKg = 70): ParsedTcxImport
   const isRunning = /run/i.test(sportAttr);
   const notesRaw = readTagValue(tcxText, 'Notes') || '';
   const workoutType = inferWorkoutTypeFromStrava(
-    /bik|cycl/i.test(sportAttr) ? 'Ride' : /other/i.test(sportAttr) ? 'WeightTraining' : 'Run',
+    /swim|pool|openwater/i.test(sportAttr)
+      ? 'Swim'
+      : /bik|cycl/i.test(sportAttr)
+        ? 'Ride'
+        : /other/i.test(sportAttr)
+          ? 'WeightTraining'
+          : 'Run',
     notesRaw
   );
   const title = notesRaw ? notesRaw.split('—')[0].trim().slice(0, 80) : `Treino ${workoutType}`;

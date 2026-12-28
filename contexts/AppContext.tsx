@@ -19,6 +19,7 @@ import { swapWorkoutsInPlan } from '../utils/planSchedule';
 import { acceptPrescriptionReview, isPrescriptionReviewAccepted } from '../utils/prescriptionReviewAcceptance';
 import { buildAuthoritativeCoachFeedbackUpdate, buildAuthoritativeFreeRunDeletion, buildAuthoritativeFreeRunPlan, buildAuthoritativeWorkoutPlanUpdate, buildAuthoritativeWorkoutUnlinkExecution } from '../utils/planWorkoutSave';
 import { performAthleteDeletion } from '../utils/athleteDelete';
+import { mergeAuthoritativeAthleteUpdate, type AthleteUpdateOptions } from '../utils/athleteArchive';
 import {
   compactAthletePlansForCache,
   compactAthletesForCache,
@@ -40,7 +41,7 @@ interface AppContextType {
   athletes: Athlete[];
 // ... existing types ...
   addAthlete: (athlete: Athlete) => Promise<void>;
-  updateAthlete: (id: string, data: Partial<Athlete>) => Promise<void>;
+  updateAthlete: (id: string, data: Partial<Athlete>, options?: AthleteUpdateOptions) => Promise<void>;
   updateAthleteReadiness: (id: string, readiness: Athlete['readiness']) => Promise<void>;
   deleteAthlete: (id: string) => Promise<void>;
   addNewAssessment: (athleteId: string, assessment: Assessment) => Promise<void>;
@@ -624,18 +625,59 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     }
   };
   
-  const updateAthlete = async (id: string, data: Partial<Athlete>) => {
-    const updatedAthletes = athletes.map(a => a.id === id ? { ...a, ...data } : a);
-    setAthletes(updatedAthletes);
-    const athlete = updatedAthletes.find(a => a.id === id);
-    if (athlete) {
-      try {
-        const {error}=await supabase.from('athletes').update({data:athlete}).eq('id',athlete.id).select('id').single();
-        if(error)throw error;
-      } catch (err) {
-        console.warn("Could not sync updated athlete to cloud (stored locally):", err);
-        if(Object.prototype.hasOwnProperty.call(data,'readinessHistory') || Object.prototype.hasOwnProperty.call(data,'profilePhoto') || Object.prototype.hasOwnProperty.call(data,'raceResults') || Object.prototype.hasOwnProperty.call(data,'archivedPlans'))throw err;
+  const updateAthlete = async (id: string, data: Partial<Athlete>, options?: AthleteUpdateOptions) => {
+    const protectsArchived =
+      Object.prototype.hasOwnProperty.call(data, 'archivedPlans') ||
+      Boolean(options?.removeArchivedPlanId);
+    const mustThrow =
+      protectsArchived ||
+      Object.prototype.hasOwnProperty.call(data, 'readinessHistory') ||
+      Object.prototype.hasOwnProperty.call(data, 'profilePhoto') ||
+      Object.prototype.hasOwnProperty.call(data, 'raceResults');
+
+    let optimisticAthlete: Athlete | undefined;
+    setAthletes(prev =>
+      prev.map(a => {
+        if (a.id !== id) return a;
+        optimisticAthlete = mergeAuthoritativeAthleteUpdate(a, data, options);
+        return optimisticAthlete;
+      })
+    );
+
+    const localFallback = optimisticAthlete || athletes.find(a => a.id === id);
+    if (!localFallback) return;
+
+    try {
+      let baseAthlete: Athlete = localFallback;
+      const { data: remoteRow, error: readError } = await supabase
+        .from('athletes')
+        .select('data,organization_id')
+        .eq('id', id)
+        .maybeSingle();
+
+      if (readError) {
+        throw readError;
       }
+      if (remoteRow?.data) {
+        baseAthlete = {
+          ...(remoteRow.data as Athlete),
+          organizationId: remoteRow.organization_id || (remoteRow.data as Athlete)?.organizationId,
+        };
+      }
+
+      const authoritativeAthlete = mergeAuthoritativeAthleteUpdate(baseAthlete, data, options);
+      const { error } = await supabase
+        .from('athletes')
+        .update({ data: authoritativeAthlete })
+        .eq('id', id)
+        .select('id')
+        .single();
+      if (error) throw error;
+
+      setAthletes(prev => prev.map(a => (a.id === id ? authoritativeAthlete : a)));
+    } catch (err) {
+      console.warn("Could not sync updated athlete to cloud (stored locally):", err);
+      if (mustThrow) throw err;
     }
   };
 
@@ -719,15 +761,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (updatedCustomZones && updatedCustomZones.length > 0) {
       updatedCustomZones = updatedCustomZones.map(zone => ({ ...zone, heartRateRange: getHrRangeString(zone.zone, newFcThreshold, newFcMax) }));
     }
-    const updatePayload = { ...athlete, assessmentHistory: newHistory, metrics: updatedMetrics, customZones: updatedCustomZones };
-    
-    setAthletes(prev => prev.map(a => a.id === athleteId ? updatePayload : a));
-
-    try {
-      await supabase.from('athletes').upsert(organizationRow({ id: updatePayload.id, data: updatePayload }));
-    } catch (err) {
-      console.warn("Could not sync assessment to cloud (stored locally):", err);
-    }
+    await updateAthlete(athleteId, {
+      assessmentHistory: newHistory,
+      metrics: updatedMetrics,
+      customZones: updatedCustomZones,
+    });
   };
 
   const updateAssessment = async (athleteId: string, updatedAssessment: Assessment) => {
@@ -735,38 +773,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     if (!athlete) return;
     const newHistory = (athlete.assessmentHistory || []).map(ass => ass.id === updatedAssessment.id ? updatedAssessment : ass);
     const isMostRecent = athlete.assessmentHistory?.[0]?.id === updatedAssessment.id;
-    const updatePayload: any = { ...athlete, assessmentHistory: newHistory };
+    const patch: Partial<Athlete> = { assessmentHistory: newHistory };
     if (isMostRecent) {
       const newFcMax = updatedAssessment.fcMax || athlete.metrics.fcMax;
       const newFcThreshold = updatedAssessment.fcThreshold || athlete.metrics.fcThreshold;
-      updatePayload.metrics = { ...athlete.metrics, vdot: updatedAssessment.calculatedVdot, fcMax: newFcMax, fcThreshold: newFcThreshold };
+      patch.metrics = { ...athlete.metrics, vdot: updatedAssessment.calculatedVdot, fcMax: newFcMax, fcThreshold: newFcThreshold };
       if (athlete.customZones && athlete.customZones.length > 0) {
-        updatePayload.customZones = athlete.customZones.map(zone => ({ ...zone, heartRateRange: getHrRangeString(zone.zone, newFcThreshold, newFcMax) }));
+        patch.customZones = athlete.customZones.map(zone => ({ ...zone, heartRateRange: getHrRangeString(zone.zone, newFcThreshold, newFcMax) }));
       }
     }
-    
-    setAthletes(prev => prev.map(a => a.id === athleteId ? updatePayload : a));
-
-    try {
-      await supabase.from('athletes').upsert(organizationRow({ id: updatePayload.id, data: updatePayload }));
-    } catch (err) {
-      console.warn("Could not sync assessment update to cloud (stored locally):", err);
-    }
+    await updateAthlete(athleteId, patch);
   };
 
   const deleteAssessment = async (athleteId: string, assessmentId: string) => {
     const athlete = athletes.find(a => a.id === athleteId);
     if (!athlete) return;
     const newHistory = (athlete.assessmentHistory || []).filter(ass => ass.id !== assessmentId);
-    const updatePayload = { ...athlete, assessmentHistory: newHistory };
-    
-    setAthletes(prev => prev.map(a => a.id === athleteId ? updatePayload : a));
-
-    try {
-      await supabase.from('athletes').upsert(organizationRow({ id: updatePayload.id, data: updatePayload }));
-    } catch (err) {
-      console.warn("Could not sync assessment deletion to cloud (removed locally):", err);
-    }
+    await updateAthlete(athleteId, { assessmentHistory: newHistory });
   };
 
   const addWorkout = async (workout: Workout) => {

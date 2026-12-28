@@ -18,6 +18,7 @@ import {AthletePhoto} from '../components/AthletePhoto';
 import { activityDistance, freeRunsInWeek } from '../utils/trainingActivities';
 import { ModalityVolumeStrip } from '../components/ModalityVolumeBreakdown';
 import { computeWeekModalityVolumes } from '../utils/sportModality';
+import { compactArchivedPlanForDatabase } from '../utils/athleteArchive';
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
@@ -562,7 +563,7 @@ const Periodization: React.FC = () => {
         const previous=athletePlans[activeAthlete.id];
         if(previous&&previous.weeks.length&&((fullPlan.editorDraft&&previous.weeks[0]?.id!==fullPlan.weeks[0]?.id)||(fullPlan.prescriptionReview&&previous.prescriptionReview?.generatedAt!==fullPlan.prescriptionReview.generatedAt&&previous.weeks.some(w=>w.workouts.some(s=>s.completed))))){
           const archiveId=fullPlan.editorDraft?`before-manual-${fullPlan.weeks[0]?.id}`:`before-ai-${fullPlan.prescriptionReview!.generatedAt}`;
-          if(!activeAthlete.archivedPlans?.some(p=>p.id===archiveId))await updateAthlete(activeAthlete.id,{archivedPlans:[{id:archiveId,name:`Ciclo anterior · ${previous.specificGoal||'Treinos realizados'}`,startDate:previous.startDate||'',endDate:previous.endDate||'',specificGoal:previous.specificGoal||'',weeks:previous.weeks,cyclePlanning:previous.cyclePlanning,archivedAt:new Date().toISOString()},...(activeAthlete.archivedPlans||[])]});
+          if(!activeAthlete.archivedPlans?.some(p=>p.id===archiveId))await updateAthlete(activeAthlete.id,{archivedPlans:[compactArchivedPlanForDatabase({id:archiveId,name:`Ciclo anterior · ${previous.specificGoal||'Treinos realizados'}`,startDate:previous.startDate||'',endDate:previous.endDate||'',specificGoal:previous.specificGoal||'',weeks:previous.weeks,cyclePlanning:previous.cyclePlanning,archivedAt:new Date().toISOString()}),...(activeAthlete.archivedPlans||[])]});
         }
         await persistAthletePlan(activeAthlete.id,toPublish);
         clearPrescriptionDraft(activeAthlete.id);
@@ -595,16 +596,16 @@ const Periodization: React.FC = () => {
     
     if (!cycleName) return; // User cancelled
     
-    const archivedEntry = {
+    const archivedEntry = compactArchivedPlanForDatabase({
       id: crypto.randomUUID(),
       name: cycleName,
       startDate: fullPlan.startDate || '',
       endDate: fullPlan.endDate || '',
       specificGoal: fullPlan.specificGoal || '',
       weeks: fullPlan.weeks,
-      cyclePlanning:fullPlan.cyclePlanning,
+      cyclePlanning: fullPlan.cyclePlanning,
       archivedAt: new Date().toISOString()
-    };
+    });
     
     const existingArchived = activeAthlete.archivedPlans || [];
     
@@ -1370,8 +1371,7 @@ const Periodization: React.FC = () => {
                         <button 
                           onClick={() => {
                             if (confirm("Tem certeza que deseja remover este ciclo arquivado do histórico? Esta ação é irreversível.")) {
-                              const nextArchived = (activeAthlete.archivedPlans || []).filter(p => p.id !== archived.id);
-                              updateAthlete(activeAthlete.id, { archivedPlans: nextArchived });
+                              updateAthlete(activeAthlete.id, {}, { removeArchivedPlanId: archived.id });
                             }
                           }}
                           className="text-slate-500 hover:text-red-400 transition-colors"

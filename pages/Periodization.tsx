@@ -65,7 +65,8 @@ import {
   ArrowRight,
   Search,
   Footprints,
-  Watch
+  Watch,
+  Pencil
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { calculatePaces } from '../utils/calculations';
@@ -101,6 +102,12 @@ const Periodization: React.FC = () => {
   const [raceDistance, setRaceDistance] = useState('10km');
   const [raceGoal, setRaceGoal] = useState('');
   const [selectedArchivedPlan, setSelectedArchivedPlan] = useState<any | null>(null);
+  const [showCycleMetaModal, setShowCycleMetaModal] = useState(false);
+  const [draftSpecificGoal, setDraftSpecificGoal] = useState('');
+  const [draftRaceDistance, setDraftRaceDistance] = useState('');
+  const [draftRaceStrategy, setDraftRaceStrategy] = useState('');
+  const [cycleMetaSaving, setCycleMetaSaving] = useState(false);
+  const [cycleMetaError, setCycleMetaError] = useState('');
   const [goalDescription, setGoalDescription] = useState('');
   const [weeks, setWeeks] = useState(8);
   const [runningDaysOfWeek, setRunningDaysOfWeek] = useState<number[]>([0, 1, 3, 6]); // Segunda, Terça, Quinta, Domingo (exemplo padrão)
@@ -421,6 +428,73 @@ const Periodization: React.FC = () => {
     const current=athletePlans[activeAthlete.id];if(!current?.weeks.length)return;
     const errors=validateCyclePlanning(cyclePlanning,current.weeks.length,true);if(errors.length){alert(errors.join(' '));return;}
     setPublishing(true);try{const updated={...current,cyclePlanning};await persistAthletePlan(activeAthlete.id,updated);setFullPlan(updated);setPlanningDirty(false);alert('Organização do ciclo salva.');}catch{alert('Não foi possível confirmar o salvamento da organização. Tente novamente.');}finally{setPublishing(false);}
+  };
+
+  const openCycleMetaModal = () => {
+    if (!fullPlan) return;
+    setDraftSpecificGoal(fullPlan.specificGoal || raceGoal || raceDistance || '');
+    setDraftRaceDistance(fullPlan.raceDistance || raceDistance || '10km');
+    setDraftRaceStrategy(fullPlan.raceStrategy || '');
+    setCycleMetaError('');
+    setShowCycleMetaModal(true);
+  };
+
+  const handleSaveCycleMeta = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeAthlete || !fullPlan || cycleMetaSaving) return;
+
+    const trimmedGoal = draftSpecificGoal.trim();
+    if (!trimmedGoal) {
+      setCycleMetaError('Informe o nome / objetivo do ciclo.');
+      return;
+    }
+
+    const trimmedStrategy = draftRaceStrategy.trim();
+    const isPersistedCycle =
+      Boolean(athletePlans[activeAthlete.id]?.weeks?.length) &&
+      aiProposalAthlete.current !== activeAthlete.id;
+
+    const basePlan: AthletePlan = isPersistedCycle && !isEditing
+      ? athletePlans[activeAthlete.id]
+      : {
+          ...fullPlan,
+          freeRuns: fullPlan.freeRuns || athletePlans[activeAthlete.id]?.freeRuns || [],
+          importDrafts: fullPlan.importDrafts ?? athletePlans[activeAthlete.id]?.importDrafts ?? [],
+        };
+
+    let nextPlan: AthletePlan = {
+      ...basePlan,
+      specificGoal: trimmedGoal,
+      ...(draftRaceDistance ? { raceDistance: draftRaceDistance } : {}),
+      raceStrategy: trimmedStrategy || undefined,
+    };
+
+    if (nextPlan.prescriptionReview && nextPlan.prescriptionReviewAcceptance) {
+      nextPlan = acceptPrescriptionReview(nextPlan, activeAthlete.id);
+    }
+
+    setCycleMetaSaving(true);
+    setCycleMetaError('');
+    try {
+      if (isPersistedCycle) {
+        await persistAthletePlan(activeAthlete.id, nextPlan);
+      } else if (aiProposalAthlete.current === activeAthlete.id) {
+        setDraftSaveFailed(!savePrescriptionDraft(activeAthlete.id, nextPlan));
+      } else {
+        setIsEditing(true);
+      }
+
+      setFullPlan(nextPlan);
+      setRaceGoal(trimmedGoal);
+      if (draftRaceDistance) {
+        setRaceDistance(draftRaceDistance);
+      }
+      setShowCycleMetaModal(false);
+    } catch (err: any) {
+      setCycleMetaError(err?.message || 'Não foi possível salvar as alterações. Tente novamente.');
+    } finally {
+      setCycleMetaSaving(false);
+    }
   };
 
   const handleGenerate = async () => {
@@ -1162,11 +1236,153 @@ const Periodization: React.FC = () => {
           athlete={activeAthlete} 
           plan={exportingWeekIdx !== null ? [fullPlan.weeks[exportingWeekIdx]] : printableWeeks} 
           paces={athletePaces} 
-          goal={raceGoal || fullPlan.specificGoal || ''} 
+          goal={fullPlan.specificGoal || raceGoal || ''} 
           totalWeeks={fullPlan.weeks.length}
           startDate={fullPlan.startDate}
         />,
         portalRoot
+      )}
+
+      {showCycleMetaModal && activeAthlete && fullPlan && createPortal(
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
+          onClick={() => !cycleMetaSaving && setShowCycleMetaModal(false)}
+        >
+          <form
+            onSubmit={handleSaveCycleMeta}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-3xl border border-emerald-500/30 bg-slate-900 p-6 shadow-2xl space-y-5 animate-fade-in"
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
+              <div>
+                <span className="text-[10px] font-black uppercase tracking-[0.2em] text-emerald-400">
+                  Editar Ciclo Ativo
+                </span>
+                <h3 className="text-lg font-black uppercase italic tracking-tight text-white mt-0.5">
+                  Objetivo &amp; Estratégia de Prova
+                </h3>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Atualiza automaticamente no ciclo, na Estratégia de Prova, nos relatórios, na impressão/PDF, no seletor e no portal do atleta.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCycleMetaModal(false)}
+                disabled={cycleMetaSaving}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+                aria-label="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-[10px] font-black uppercase tracking-widest text-slate-300 mb-1.5">
+                  Nome / Objetivo do Ciclo
+                </label>
+                <input
+                  type="text"
+                  value={draftSpecificGoal}
+                  onChange={(e) => {
+                    setDraftSpecificGoal(e.target.value);
+                    if (cycleMetaError) setCycleMetaError('');
+                  }}
+                  placeholder="Ex.: 10km (Vale Verde Run)"
+                  className="w-full rounded-xl bg-slate-950 border border-white/10 focus:border-emerald-500 focus:outline-none px-3.5 py-2.5 text-sm font-bold text-white"
+                  autoFocus
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-black uppercase tracking-widest text-slate-300 mb-1.5">
+                  Distância / Foco Principal
+                </label>
+                <select
+                  value={draftRaceDistance}
+                  onChange={(e) => setDraftRaceDistance(e.target.value)}
+                  className="w-full rounded-xl bg-slate-950 border border-white/10 focus:border-emerald-500 focus:outline-none px-3.5 py-2.5 text-sm font-bold text-white"
+                >
+                  {distancias.map((d) => (
+                    <option key={d.value} value={d.value}>
+                      {d.label}
+                    </option>
+                  ))}
+                  {draftRaceDistance && !distancias.some((d) => d.value === draftRaceDistance) && (
+                    <option value={draftRaceDistance}>{draftRaceDistance}</option>
+                  )}
+                </select>
+              </div>
+
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label className="text-[10px] font-black uppercase tracking-widest text-slate-300">
+                    Estratégia de Prova (opcional)
+                  </label>
+                  {(() => {
+                    const oldGoal = (fullPlan.specificGoal || '').trim();
+                    const newGoal = draftSpecificGoal.trim();
+                    if (
+                      !oldGoal ||
+                      !newGoal ||
+                      oldGoal.toLowerCase() === newGoal.toLowerCase() ||
+                      !draftRaceStrategy.toLowerCase().includes(oldGoal.toLowerCase())
+                    ) {
+                      return null;
+                    }
+                    const escaped = oldGoal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                    return (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDraftRaceStrategy((prev) =>
+                            prev.replace(new RegExp(escaped, 'gi'), newGoal)
+                          )
+                        }
+                        className="text-[10px] font-bold text-emerald-400 hover:text-emerald-300 underline underline-offset-2 cursor-pointer"
+                      >
+                        Substituir &ldquo;{oldGoal}&rdquo; no texto
+                      </button>
+                    );
+                  })()}
+                </div>
+                <textarea
+                  value={draftRaceStrategy}
+                  onChange={(e) => setDraftRaceStrategy(e.target.value)}
+                  rows={5}
+                  placeholder="Descreva a estratégia de prova para o atleta..."
+                  className="w-full rounded-xl bg-slate-950 border border-white/10 focus:border-emerald-500 focus:outline-none px-3.5 py-2.5 text-xs leading-relaxed text-white resize-y"
+                />
+              </div>
+
+              {cycleMetaError && (
+                <p className="text-xs font-bold text-red-400 bg-red-500/10 border border-red-500/30 rounded-xl px-3 py-2">
+                  {cycleMetaError}
+                </p>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => setShowCycleMetaModal(false)}
+                disabled={cycleMetaSaving}
+                className="px-4 py-2.5 rounded-xl border border-white/10 text-slate-300 hover:text-white hover:bg-white/5 text-xs font-bold uppercase tracking-wider transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={cycleMetaSaving}
+                className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-black uppercase italic tracking-wider flex items-center gap-2 transition-colors shadow-lg shadow-emerald-600/20"
+              >
+                {cycleMetaSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                <span>{cycleMetaSaving ? 'Salvando...' : 'Salvar alterações'}</span>
+              </button>
+            </div>
+          </form>
+        </div>,
+        document.body
       )}
 
       <header className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
@@ -1246,9 +1462,21 @@ const Periodization: React.FC = () => {
               <h2 className="text-xl md:text-2xl font-black text-white uppercase italic tracking-tight mt-1 flex items-center gap-2">
                 {activeAthlete.name}
               </h2>
-              <p className="text-xs text-slate-400 italic mt-0.5">
+              <p className="text-xs text-slate-400 italic mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
                 {fullPlan ? (
-                  <>Ciclo em edição: <strong className="text-emerald-300 font-bold">{fullPlan.specificGoal || raceDistance}</strong> • {fullPlan.weeks?.length || 0} semanas cadastradas</>
+                  <>
+                    <span>
+                      Ciclo em edição: <strong className="text-emerald-300 font-bold">{fullPlan.specificGoal || raceDistance}</strong> • {fullPlan.weeks?.length || 0} semanas cadastradas
+                    </span>
+                    <button
+                      type="button"
+                      onClick={openCycleMetaModal}
+                      className="inline-flex items-center gap-1 text-[10px] font-black uppercase not-italic tracking-wider text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 px-2 py-0.5 rounded-lg transition-colors cursor-pointer"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      <span>Editar objetivo</span>
+                    </button>
+                  </>
                 ) : (
                   <>Nenhum ciclo ativo cadastrado para este atleta. Defina os parâmetros abaixo para gerar.</>
                 )}
@@ -1349,9 +1577,20 @@ const Periodization: React.FC = () => {
 
             {fullPlan?.raceStrategy && (
               <div className="bg-emerald-950 p-6 rounded-3xl shadow-xl text-white border border-emerald-800 animate-fade-in">
-                 <div className="flex items-center gap-2 mb-4 border-b border-emerald-800 pb-2">
-                   <Flag className="w-4 h-4 text-emerald-400" />
-                   <h3 className="font-black text-[10px] uppercase tracking-widest text-emerald-400">Estratégia de Prova</h3>
+                 <div className="flex items-center justify-between gap-2 mb-4 border-b border-emerald-800 pb-2">
+                   <div className="flex items-center gap-2">
+                     <Flag className="w-4 h-4 text-emerald-400" />
+                     <h3 className="font-black text-[10px] uppercase tracking-widest text-emerald-400">Estratégia de Prova</h3>
+                   </div>
+                   <button
+                     type="button"
+                     onClick={openCycleMetaModal}
+                     className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-wider text-emerald-300 hover:text-white bg-emerald-900/70 hover:bg-emerald-800 border border-emerald-700/60 px-2 py-1 rounded-lg transition-colors cursor-pointer"
+                     title="Editar objetivo e estratégia de prova"
+                   >
+                     <Pencil className="w-3 h-3" />
+                     <span>Editar</span>
+                   </button>
                  </div>
                  <p className="text-[11px] leading-relaxed italic opacity-90">{fullPlan.raceStrategy}</p>
               </div>

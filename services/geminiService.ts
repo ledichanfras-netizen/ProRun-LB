@@ -219,3 +219,45 @@ export const generateTrainingPlan = async (
     throw new Error(userMessage);
   }
 };
+
+export const generateRaceStrategyOnly = async (
+  athlete: Athlete,
+  specificGoal: string,
+  raceDistance: string
+): Promise<string> => {
+  const safeAthlete = withoutMenstrualData(athlete);
+  const paces = safeAthlete.customZones || calculatePaces(safeAthlete.metrics.vdot, safeAthlete.metrics.fcThreshold, safeAthlete.metrics.fcMax);
+  const pacesContext = paces.map(p => `${p.zone}: ${p.minPace}-${p.maxPace}/km`).join(' | ');
+  const prompt = `
+    Atleta: ${safeAthlete.name} (VDOT ${safeAthlete.metrics.vdot}, nível ${safeAthlete.experience || 'Intermediário'}).
+    Zonas de ritmo: ${pacesContext}.
+    Novo objetivo do ciclo: ${specificGoal} (distância principal: ${raceDistance}).
+
+    Escreva APENAS uma estratégia de prova clara, objetiva e tática em português (1 parágrafo de 3 a 5 frases) especificamente para ${raceDistance} / "${specificGoal}", detalhando pacing por trecho, hidratação/nutrição quando aplicável e controle de esforço. Não mencione outras distâncias antigas.
+  `;
+
+  try {
+    const response = await requestAI('periodization', {
+      contents: prompt,
+      config: {
+        systemInstruction: 'Você é assistente técnico do Treinador Leandro Barbosa. Retorne exclusivamente o texto da estratégia de prova em português, sem títulos ou markdown.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            raceStrategy: { type: Type.STRING },
+          },
+          required: ['raceStrategy'],
+        },
+      },
+    });
+    const parsed = JSON.parse(response.text || '{}');
+    const strategy = String(parsed.raceStrategy || '').trim();
+    if (!strategy) throw new Error('A IA não retornou uma estratégia válida.');
+    return strategy;
+  } catch (error: any) {
+    console.error('Erro ao gerar estratégia:', error?.message || error);
+    throw new Error('Não foi possível gerar a estratégia com IA agora. Você pode usar a estratégia sugerida para a distância.');
+  }
+};
+

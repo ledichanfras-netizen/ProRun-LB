@@ -19,11 +19,12 @@ import { activityDistance, freeRunsInWeek } from '../utils/trainingActivities';
 import { ModalityVolumeStrip } from '../components/ModalityVolumeBreakdown';
 import { computeWeekModalityVolumes } from '../utils/sportModality';
 import { compactArchivedPlanForDatabase } from '../utils/athleteArchive';
+import { buildDefaultRaceStrategy, inferRaceDistanceFromGoal } from '../utils/raceStrategy';
 
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { useApp } from '../contexts/AppContext';
-import { generateTrainingPlan } from '../services/geminiService';
+import { generateTrainingPlan, generateRaceStrategyOnly } from '../services/geminiService';
 import { TrainingWeek, Athlete, WorkoutType, AthletePlan, Exercise } from '../types';
 import { PrintLayout } from '../components/PrintLayout';
 import { getAppNow, getLocalDateString, parseDateString, formatWeekDateRange, getWorkoutDate, formatWorkoutDateShort, getTodayDateString, getWorkoutDateString, getWorkoutIndicesFromDate } from '../utils/time';
@@ -106,6 +107,9 @@ const Periodization: React.FC = () => {
   const [draftSpecificGoal, setDraftSpecificGoal] = useState('');
   const [draftRaceDistance, setDraftRaceDistance] = useState('');
   const [draftRaceStrategy, setDraftRaceStrategy] = useState('');
+  const [strategyUndoSnapshot, setStrategyUndoSnapshot] = useState<string | null>(null);
+  const [strategyAutoNotice, setStrategyAutoNotice] = useState('');
+  const [generatingStrategyAi, setGeneratingStrategyAi] = useState(false);
   const [cycleMetaSaving, setCycleMetaSaving] = useState(false);
   const [cycleMetaError, setCycleMetaError] = useState('');
   const [goalDescription, setGoalDescription] = useState('');
@@ -430,13 +434,95 @@ const Periodization: React.FC = () => {
     setPublishing(true);try{const updated={...current,cyclePlanning};await persistAthletePlan(activeAthlete.id,updated);setFullPlan(updated);setPlanningDirty(false);alert('Organização do ciclo salva.');}catch{alert('Não foi possível confirmar o salvamento da organização. Tente novamente.');}finally{setPublishing(false);}
   };
 
+  const getDistanceLabel = (code: string) =>
+    distancias.find((d) => d.value === code)?.label || code;
+
+  const regenerateStrategyForDistance = (
+    nextDistance: string,
+    nextGoal: string,
+    previousText: string,
+    autoLabel?: string
+  ) => {
+    const generated = buildDefaultRaceStrategy({
+      specificGoal: nextGoal || getDistanceLabel(nextDistance),
+      raceDistance: nextDistance,
+      paces: athletePaces,
+    });
+    if (previousText && previousText !== generated) {
+      setStrategyUndoSnapshot(previousText);
+    }
+    setDraftRaceStrategy(generated);
+    setStrategyAutoNotice(
+      autoLabel || `Estratégia atualizada para ${getDistanceLabel(nextDistance)}.`
+    );
+  };
+
   const openCycleMetaModal = () => {
     if (!fullPlan) return;
-    setDraftSpecificGoal(fullPlan.specificGoal || raceGoal || raceDistance || '');
-    setDraftRaceDistance(fullPlan.raceDistance || raceDistance || '10km');
+    const initialGoal = fullPlan.specificGoal || raceGoal || raceDistance || '';
+    const initialDistance =
+      fullPlan.raceDistance ||
+      inferRaceDistanceFromGoal(initialGoal) ||
+      raceDistance ||
+      '10km';
+    setDraftSpecificGoal(initialGoal);
+    setDraftRaceDistance(initialDistance);
     setDraftRaceStrategy(fullPlan.raceStrategy || '');
+    setStrategyUndoSnapshot(null);
+    setStrategyAutoNotice('');
     setCycleMetaError('');
     setShowCycleMetaModal(true);
+  };
+
+  const handleDraftGoalChange = (nextGoal: string) => {
+    setDraftSpecificGoal(nextGoal);
+    if (cycleMetaError) setCycleMetaError('');
+    const inferred = inferRaceDistanceFromGoal(nextGoal);
+    if (inferred && inferred !== draftRaceDistance) {
+      setDraftRaceDistance(inferred);
+      regenerateStrategyForDistance(
+        inferred,
+        nextGoal,
+        draftRaceStrategy,
+        `Estratégia atualizada automaticamente para ${getDistanceLabel(inferred)}.`
+      );
+    }
+  };
+
+  const handleDraftDistanceChange = (nextDistance: string) => {
+    const changed = nextDistance !== draftRaceDistance;
+    setDraftRaceDistance(nextDistance);
+    if (changed) {
+      regenerateStrategyForDistance(
+        nextDistance,
+        draftSpecificGoal,
+        draftRaceStrategy,
+        `Estratégia atualizada automaticamente para ${getDistanceLabel(nextDistance)}.`
+      );
+    }
+  };
+
+  const handleGenerateStrategyWithAi = async () => {
+    if (!activeAthlete || generatingStrategyAi) return;
+    const goalText = draftSpecificGoal.trim() || getDistanceLabel(draftRaceDistance);
+    setGeneratingStrategyAi(true);
+    setCycleMetaError('');
+    try {
+      const nextStrategy = await generateRaceStrategyOnly(
+        activeAthlete,
+        goalText,
+        getDistanceLabel(draftRaceDistance)
+      );
+      if (draftRaceStrategy && draftRaceStrategy !== nextStrategy) {
+        setStrategyUndoSnapshot(draftRaceStrategy);
+      }
+      setDraftRaceStrategy(nextStrategy);
+      setStrategyAutoNotice(`Estratégia gerada com IA para ${getDistanceLabel(draftRaceDistance)}.`);
+    } catch (err: any) {
+      setCycleMetaError(err?.message || 'Não foi possível gerar a estratégia com IA.');
+    } finally {
+      setGeneratingStrategyAi(false);
+    }
   };
 
   const handleSaveCycleMeta = async (e: React.FormEvent) => {
@@ -1284,11 +1370,8 @@ const Periodization: React.FC = () => {
                 <input
                   type="text"
                   value={draftSpecificGoal}
-                  onChange={(e) => {
-                    setDraftSpecificGoal(e.target.value);
-                    if (cycleMetaError) setCycleMetaError('');
-                  }}
-                  placeholder="Ex.: 10km (Vale Verde Run)"
+                  onChange={(e) => handleDraftGoalChange(e.target.value)}
+                  placeholder="Ex.: 42k (Vale Verde Run)"
                   className="w-full rounded-xl bg-slate-950 border border-white/10 focus:border-emerald-500 focus:outline-none px-3.5 py-2.5 text-sm font-bold text-white"
                   autoFocus
                 />
@@ -1300,7 +1383,7 @@ const Periodization: React.FC = () => {
                 </label>
                 <select
                   value={draftRaceDistance}
-                  onChange={(e) => setDraftRaceDistance(e.target.value)}
+                  onChange={(e) => handleDraftDistanceChange(e.target.value)}
                   className="w-full rounded-xl bg-slate-950 border border-white/10 focus:border-emerald-500 focus:outline-none px-3.5 py-2.5 text-sm font-bold text-white"
                 >
                   {distancias.map((d) => (
@@ -1317,38 +1400,64 @@ const Periodization: React.FC = () => {
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
                   <label className="text-[10px] font-black uppercase tracking-widest text-slate-300">
-                    Estratégia de Prova (opcional)
+                    Estratégia de Prova
                   </label>
-                  {(() => {
-                    const oldGoal = (fullPlan.specificGoal || '').trim();
-                    const newGoal = draftSpecificGoal.trim();
-                    if (
-                      !oldGoal ||
-                      !newGoal ||
-                      oldGoal.toLowerCase() === newGoal.toLowerCase() ||
-                      !draftRaceStrategy.toLowerCase().includes(oldGoal.toLowerCase())
-                    ) {
-                      return null;
-                    }
-                    const escaped = oldGoal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                    return (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        regenerateStrategyForDistance(
+                          draftRaceDistance,
+                          draftSpecificGoal,
+                          draftRaceStrategy
+                        )
+                      }
+                      disabled={generatingStrategyAi || cycleMetaSaving}
+                      className="text-[10px] font-bold text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 px-2 py-0.5 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      Atualizar p/ {getDistanceLabel(draftRaceDistance)}
+                    </button>
+                    {canPeriodizeAI && (
                       <button
                         type="button"
-                        onClick={() =>
-                          setDraftRaceStrategy((prev) =>
-                            prev.replace(new RegExp(escaped, 'gi'), newGoal)
-                          )
-                        }
-                        className="text-[10px] font-bold text-emerald-400 hover:text-emerald-300 underline underline-offset-2 cursor-pointer"
+                        onClick={() => void handleGenerateStrategyWithAi()}
+                        disabled={generatingStrategyAi || cycleMetaSaving}
+                        className="inline-flex items-center gap-1 text-[10px] font-bold text-sky-300 hover:text-white bg-sky-500/15 hover:bg-sky-500/30 border border-sky-500/30 px-2 py-0.5 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
                       >
-                        Substituir &ldquo;{oldGoal}&rdquo; no texto
+                        {generatingStrategyAi ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3 h-3" />
+                        )}
+                        <span>{generatingStrategyAi ? 'Gerando...' : 'Gerar com IA'}</span>
                       </button>
-                    );
-                  })()}
+                    )}
+                  </div>
                 </div>
+                {strategyAutoNotice && (
+                  <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-[10px] text-emerald-300">
+                    <span className="font-semibold">{strategyAutoNotice}</span>
+                    {strategyUndoSnapshot !== null && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDraftRaceStrategy(strategyUndoSnapshot);
+                          setStrategyUndoSnapshot(null);
+                          setStrategyAutoNotice('');
+                        }}
+                        className="font-black uppercase tracking-wider text-emerald-200 hover:text-white underline underline-offset-2 shrink-0 cursor-pointer"
+                      >
+                        Desfazer
+                      </button>
+                    )}
+                  </div>
+                )}
                 <textarea
                   value={draftRaceStrategy}
-                  onChange={(e) => setDraftRaceStrategy(e.target.value)}
+                  onChange={(e) => {
+                    setDraftRaceStrategy(e.target.value);
+                    if (strategyAutoNotice) setStrategyAutoNotice('');
+                  }}
                   rows={5}
                   placeholder="Descreva a estratégia de prova para o atleta..."
                   className="w-full rounded-xl bg-slate-950 border border-white/10 focus:border-emerald-500 focus:outline-none px-3.5 py-2.5 text-xs leading-relaxed text-white resize-y"

@@ -603,8 +603,20 @@ export const TeamVolumeOverviewPanel: React.FC<TeamVolumeOverviewPanelProps> = (
                         </span>
                       </td>
                       <td className="py-2.5 px-2 text-right tabular-nums">
-                        {row.workoutsCompleted}
-                        {row.plannedWorkouts > 0 ? `/${row.plannedWorkouts}` : ''}
+                        {row.plannedWorkouts > 0 ? (
+                          <>
+                            <span>
+                              {row.completedPlanned}/{row.plannedWorkouts}
+                            </span>
+                            {row.workoutsCompleted > row.completedPlanned && (
+                              <span className={`block text-[10px] font-semibold ${muted}`}>
+                                +{row.workoutsCompleted - row.completedPlanned} extra
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          row.workoutsCompleted
+                        )}
                       </td>
                       <td className="py-2.5 px-2 text-right tabular-nums">
                         {row.totalMinutes > 0 ? formatHoursMinutes(row.totalMinutes) : '—'}

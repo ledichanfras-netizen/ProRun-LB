@@ -181,7 +181,7 @@ export const VolumeControlPanel: React.FC<VolumeControlPanelProps> = ({
           </p>
           <p className={`text-[11px] tabular-nums mt-0.5 ${muted}`}>
             {snapshot.summary.plannedKm > 0
-              ? `de ${formatDistance(snapshot.summary.plannedKm)} previstos`
+              ? `de ${formatDistance(snapshot.summary.plannedKm)} previstos (${snapshot.summary.volumePct}%)`
               : 'Sem volume prescrito'}
           </p>
         </div>
@@ -195,7 +195,13 @@ export const VolumeControlPanel: React.FC<VolumeControlPanelProps> = ({
           </p>
           <p className={`text-[11px] tabular-nums mt-0.5 ${muted}`}>
             {snapshot.summary.plannedWorkouts > 0
-              ? `${snapshot.summary.workoutsCompleted} de ${snapshot.summary.plannedWorkouts} treinos`
+              ? `${snapshot.summary.completedPlanned} de ${snapshot.summary.plannedWorkouts} previstos${
+                  snapshot.summary.workoutsCompleted > snapshot.summary.completedPlanned
+                    ? ` · +${snapshot.summary.workoutsCompleted - snapshot.summary.completedPlanned} extra${
+                        snapshot.summary.workoutsCompleted - snapshot.summary.completedPlanned === 1 ? '' : 's'
+                      }`
+                    : ''
+                }`
               : `${snapshot.summary.workoutsCompleted} ${
                   snapshot.summary.workoutsCompleted === 1 ? 'treino' : 'treinos'
                 }`}

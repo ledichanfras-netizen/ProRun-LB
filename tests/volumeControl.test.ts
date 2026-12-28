@@ -170,7 +170,9 @@ test('combines archived plans, active cycle, and free runs across years consiste
   assert.equal(snap2026.summary.executedKm, 28);
   assert.equal(snap2026.summary.workoutsCompleted, 4); // Jan Rodagem + Jan Fortalecimento + Dec Intervalado + Dec FreeRun
   assert.equal(snap2026.summary.plannedWorkouts, 4); // Jan Rodagem + Jan Fortalecimento + Dec Intervalado + Dec Longão
-  assert.equal(snap2026.summary.adherencePct, 70); // 28 / 40 = 70%
+  assert.equal(snap2026.summary.completedPlanned, 3); // Jan Rodagem + Jan Fortalecimento + Dec Intervalado
+  assert.equal(snap2026.summary.volumePct, 70); // 28 / 40 = 70%
+  assert.equal(snap2026.summary.adherencePct, 75); // 3 / 4 = 75%
 
   const weeklySum = snap2026.weeklySeries.reduce((s, w) => s + w.executedKm, 0);
   const monthlySum = snap2026.monthlySeries.reduce((s, m) => s + m.executedKm, 0);
@@ -220,4 +222,56 @@ test('builds team consolidated volume summary with period filter and CSV injecti
   const rowA = teamDec.athleteRows.find((r) => r.athleteId === athleteA.id)!;
   assert.equal(rowA.plannedKm, 28); // 10 + 18 in Dec
   assert.equal(rowA.executedKm, 16); // 10.5 + 5.5 in Dec
+});
+
+test('caps adherencePct at 100% based on prescribed workouts even when volumePct exceeds 100%', () => {
+  const overVolumePlan: AthletePlan = {
+    startDate: '2026-12-01',
+    endDate: '2026-12-14',
+    weeks: [
+      makeEmptyWeek('w-over-1', 1, [
+        {
+          day: 'Segunda',
+          date: '2026-12-01',
+          type: 'Rodagem',
+          distance: 10,
+          actualDistance: 12,
+          actualDuration: '1:00:00',
+          completed: true,
+        },
+        {
+          day: 'Quarta',
+          date: '2026-12-03',
+          type: 'Longão',
+          distance: 10,
+          completed: false,
+        },
+      ]),
+    ],
+    freeRuns: [
+      {
+        id: 'fr-over-1',
+        day: 'Sexta',
+        date: '2026-12-05',
+        type: 'Rodagem',
+        distance: 0,
+        actualDistance: 15,
+        actualDuration: '1:20:00',
+        completed: true,
+      },
+    ],
+  };
+
+  const snap = buildAthleteVolumeSnapshot(
+    { ...athleteB, archivedPlans: [] },
+    overVolumePlan,
+    '2026-12-27',
+    { year: 2026 }
+  );
+  // Volume: 27 / 20 = 135%, Prescribed adherence: 1 / 2 = 50%
+  assert.equal(snap.summary.volumePct, 135);
+  assert.equal(snap.summary.completedPlanned, 1);
+  assert.equal(snap.summary.plannedWorkouts, 2);
+  assert.equal(snap.summary.workoutsCompleted, 2);
+  assert.equal(snap.summary.adherencePct, 50);
 });

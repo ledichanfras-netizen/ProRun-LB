@@ -52,6 +52,7 @@ export interface VolumeAnnualPoint {
 export interface VolumePeriodSummary {
   executedKm: number;
   plannedKm: number;
+  volumePct: number;
   adherencePct: number;
   workoutsCompleted: number;
   plannedWorkouts: number;
@@ -94,6 +95,7 @@ export interface TeamAthleteVolumeRow {
   adherencePct: number;
   workoutsCompleted: number;
   plannedWorkouts: number;
+  completedPlanned: number;
   totalMinutes: number;
   avgPaceStr: string | null;
   statusBand: 'high' | 'medium' | 'low' | 'unplanned';
@@ -183,13 +185,20 @@ function computeAdherencePct(
   plannedWorkouts: number,
   workoutsCompleted: number
 ): number {
+  if (plannedWorkouts > 0) {
+    return Math.min(100, Math.round((completedPlanned / plannedWorkouts) * 100));
+  }
+  if (plannedKm > 0) {
+    return Math.min(100, Math.round((executedKm / plannedKm) * 100));
+  }
+  return workoutsCompleted > 0 ? 100 : 0;
+}
+
+function computeVolumePct(executedKm: number, plannedKm: number): number {
   if (plannedKm > 0) {
     return Math.round((executedKm / plannedKm) * 100);
   }
-  if (plannedWorkouts > 0) {
-    return Math.round((completedPlanned / plannedWorkouts) * 100);
-  }
-  return workoutsCompleted > 0 ? 100 : 0;
+  return executedKm > 0 ? 100 : 0;
 }
 
 function csvCell(value: unknown): string {
@@ -580,6 +589,7 @@ function summarizePeriod(
   return {
     executedKm: roundedExecuted,
     plannedKm: roundedPlanned,
+    volumePct: computeVolumePct(roundedExecuted, roundedPlanned),
     adherencePct: computeAdherencePct(
       roundedExecuted,
       roundedPlanned,
@@ -822,6 +832,7 @@ export function buildTeamVolumeSummary(
       adherencePct,
       workoutsCompleted: rowCompleted.length,
       plannedWorkouts: rowPlanned.length,
+      completedPlanned: rowCompletedPlanned,
       totalMinutes: Math.round(rowMinutes),
       avgPaceStr: formatPaceDisplay(rowPacedMinutes, rowPacedKm),
       statusBand,

@@ -1,4 +1,6 @@
 import { BillingExpiryCard } from '../components/BillingExpiryCard';
+import { BirthdayReminderCard } from '../components/BirthdayReminderCard';
+import { AthleteBirthdayBanner } from '../components/AthleteBirthdayBanner';
 import { CoachOverview } from '../components/CoachOverview';
 import { MonthlyReportModal } from '../components/MonthlyReportModal';
 import { AnnualReportModal } from '../components/AnnualReportModal';
@@ -463,6 +465,12 @@ export default function Dashboard() {
           </p>
         </header>
         <BillingExpiryCard />
+        <BirthdayReminderCard
+          onOpenAthlete={(id) => {
+            setSelectedAthleteId(id);
+            window.scrollTo({ top: 0, behavior: 'auto' });
+          }}
+        />
         <CoachOverview
           syncFailed={planLoadError}
           athletes={athletes}
@@ -495,6 +503,16 @@ export default function Dashboard() {
   return (
     <div data-athlete-dashboard className="space-y-6 animate-fade-in pb-12 min-w-0 [&>*]:min-w-0">
       <BillingExpiryCard />
+      {userRole === 'coach' ? (
+        <BirthdayReminderCard
+          onOpenAthlete={(id) => {
+            setSelectedAthleteId(id);
+            window.scrollTo({ top: 0, behavior: 'auto' });
+          }}
+        />
+      ) : (
+        <AthleteBirthdayBanner athlete={activeAthlete} today={today} isLight={isLight} />
+      )}
 
       {/* Cabeçalho Limpo */}
       <header className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">

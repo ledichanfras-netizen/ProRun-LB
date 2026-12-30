@@ -2,6 +2,7 @@ import type {RouteData} from '../utils/gpsUtils';
 import type {TrainingWeek} from '../types';
 import {selectPortalSchedule} from '../utils/portalSchedule';
 import {PortalScheduleStatus} from '../components/PortalScheduleStatus';
+import { AthleteBirthdayBanner } from '../components/AthleteBirthdayBanner';
 import { formatDistance, formatDistanceInput } from '../utils/formatDistance';
 import { RunRouteDetails } from '../components/RunRouteDetails';
 import { activityDistance, freeRunsInWeek, getActivityWeeks, getTrainingActivities, weekStart } from '../utils/trainingActivities';
@@ -1359,6 +1360,12 @@ const AthletePortal: React.FC = () => {
             </div>
           </div>
         )}
+
+        <AthleteBirthdayBanner
+          athlete={activeAthlete}
+          today={calendarToday}
+          isLight={isLight}
+        />
 
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div className="flex justify-between items-end">

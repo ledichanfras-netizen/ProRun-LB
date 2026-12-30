@@ -77,6 +77,7 @@ export interface Athlete {
   height: number; 
   experience: ExperienceLevel;
   email: string;
+  phone?: string;
   metrics: {
     vo2Max?: number; 
     test3kTime?: string; 

@@ -9,6 +9,13 @@ export interface ExportImageOptions {
 }
 
 const UNSUPPORTED_COLOR_FN_RE = /\b(oklch|oklab|lab|lch|color-mix|color)\s*\(/i;
+const GRADIENT_COLORSPACE_RE =
+  /(?:\s+in\s+(?:oklab|oklch|lab|lch|srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020)(?:\s+(?:shorter|longer|increasing|decreasing)\s+hue)?)|\(\s*in\s+(?:oklab|oklch|lab|lch|srgb|srgb-linear|display-p3|a98-rgb|prophoto-rgb|rec2020)(?:\s+(?:shorter|longer|increasing|decreasing)\s+hue)?\s*,\s*/gi;
+
+export const stripUnsupportedGradientColorSpace = (value: string): string => {
+  if (!value || !/\bin\s+/i.test(value)) return value;
+  return value.replace(GRADIENT_COLORSPACE_RE, (match) => (match.startsWith('(') ? '(' : ''));
+};
 
 const createColorNormalizer = () => {
   const cache = new Map<string, string>();
@@ -44,38 +51,42 @@ const createColorNormalizer = () => {
   };
 
   const replaceUnsupportedColorFns = (value: string): string => {
-    if (!value || !UNSUPPORTED_COLOR_FN_RE.test(value)) return value;
+    if (!value) return value;
     let out = '';
-    let i = 0;
-    while (i < value.length) {
-      const slice = value.slice(i);
-      const match = slice.match(UNSUPPORTED_COLOR_FN_RE);
-      if (!match || match.index === undefined) {
-        out += slice;
-        break;
-      }
-      const start = i + match.index;
-      out += value.slice(i, start);
-      const openIdx = start + match[0].length - 1;
-      let depth = 0;
-      let end = openIdx;
-      while (end < value.length) {
-        if (value[end] === '(') depth++;
-        else if (value[end] === ')') {
-          depth--;
-          if (depth === 0) break;
+    if (!UNSUPPORTED_COLOR_FN_RE.test(value)) {
+      out = value;
+    } else {
+      let i = 0;
+      while (i < value.length) {
+        const slice = value.slice(i);
+        const match = slice.match(UNSUPPORTED_COLOR_FN_RE);
+        if (!match || match.index === undefined) {
+          out += slice;
+          break;
         }
-        end++;
+        const start = i + match.index;
+        out += value.slice(i, start);
+        const openIdx = start + match[0].length - 1;
+        let depth = 0;
+        let end = openIdx;
+        while (end < value.length) {
+          if (value[end] === '(') depth++;
+          else if (value[end] === ')') {
+            depth--;
+            if (depth === 0) break;
+          }
+          end++;
+        }
+        if (depth !== 0) {
+          out += slice.slice(match.index);
+          break;
+        }
+        const fnExpr = value.slice(start, end + 1);
+        out += toRgba(fnExpr);
+        i = end + 1;
       }
-      if (depth !== 0) {
-        out += slice.slice(match.index);
-        break;
-      }
-      const fnExpr = value.slice(start, end + 1);
-      out += toRgba(fnExpr);
-      i = end + 1;
     }
-    return out;
+    return stripUnsupportedGradientColorSpace(out);
   };
 
   return { toRgba, replaceUnsupportedColorFns };
@@ -83,6 +94,7 @@ const createColorNormalizer = () => {
 
 const INLINED_STYLE_PROPS: readonly string[] = [
   'display',
+  'visibility',
   'position',
   'top',
   'right',
@@ -143,6 +155,7 @@ const INLINED_STYLE_PROPS: readonly string[] = [
   'borderBottomRightRadius',
   'borderBottomLeftRadius',
   'boxShadow',
+  'textShadow',
   'fontFamily',
   'fontSize',
   'fontWeight',
@@ -158,9 +171,58 @@ const INLINED_STYLE_PROPS: readonly string[] = [
   'verticalAlign',
   'objectFit',
   'objectPosition',
+  'transform',
+  'transformOrigin',
+  'filter',
   'borderCollapse',
   'borderSpacing',
   'tableLayout',
+];
+
+const SVG_STYLE_PROPS: readonly string[] = [
+  'display',
+  'visibility',
+  'opacity',
+  'color',
+  'fill',
+  'stroke',
+  'strokeWidth',
+  'strokeLinecap',
+  'strokeLinejoin',
+  'strokeDasharray',
+  'strokeDashoffset',
+  'strokeOpacity',
+  'fillOpacity',
+  'fontFamily',
+  'fontSize',
+  'fontWeight',
+  'textAnchor',
+  'dominantBaseline',
+  'transform',
+  'transformOrigin',
+  'filter',
+];
+
+const SVG_ROOT_BOX_PROPS: readonly string[] = [
+  'position',
+  'top',
+  'right',
+  'bottom',
+  'left',
+  'zIndex',
+  'width',
+  'height',
+  'minWidth',
+  'minHeight',
+  'maxWidth',
+  'maxHeight',
+  'marginTop',
+  'marginRight',
+  'marginBottom',
+  'marginLeft',
+  'overflow',
+  'flexShrink',
+  'alignSelf',
 ];
 
 const COLOR_STYLE_PROPS = new Set([
@@ -170,40 +232,153 @@ const COLOR_STYLE_PROPS = new Set([
   'borderRightColor',
   'borderBottomColor',
   'borderLeftColor',
+  'fill',
+  'stroke',
 ]);
 
-const COMPLEX_COLOR_STYLE_PROPS = new Set(['backgroundImage', 'boxShadow']);
+const COMPLEX_COLOR_STYLE_PROPS = new Set(['backgroundImage', 'boxShadow', 'textShadow']);
+
+const parseObjectPositionFraction = (value: string | undefined, fallback = 0.5): number => {
+  if (!value) return fallback;
+  const lower = value.toLowerCase();
+  if (lower === 'left' || lower === 'top') return 0;
+  if (lower === 'right' || lower === 'bottom') return 1;
+  if (lower === 'center') return 0.5;
+  const pct = /^(-?\d+(?:\.\d+)?)%$/.exec(lower);
+  if (pct) return Math.min(1, Math.max(0, Number(pct[1]) / 100));
+  return fallback;
+};
+
+/**
+ * html2canvas v1.4.x ignores CSS `object-fit: cover` and CSS `filter` (brightness/blur) on <img>.
+ * Bake those images into exact cover-cropped data URLs when canvas readback is permitted.
+ */
+const bakeImageForClone = (
+  liveImg: HTMLImageElement,
+  clonedImg: HTMLImageElement,
+  cs: CSSStyleDeclaration,
+  scale: number
+) => {
+  if (!liveImg.complete || liveImg.naturalWidth === 0 || liveImg.naturalHeight === 0) return;
+  const isCover = cs.objectFit === 'cover';
+  const hasFilter = Boolean(cs.filter && cs.filter !== 'none');
+  if (!isCover && !hasFilter) return;
+
+  const rect = liveImg.getBoundingClientRect();
+  if (rect.width < 2 || rect.height < 2) return;
+
+  const maxSide = 1280;
+  const rawW = rect.width * Math.min(scale, 3);
+  const rawH = rect.height * Math.min(scale, 3);
+  const fitRatio = Math.min(1, maxSide / Math.max(rawW, rawH));
+  const targetW = Math.max(1, Math.round(rawW * fitRatio));
+  const targetH = Math.max(1, Math.round(rawH * fitRatio));
+
+  try {
+    const offscreen = document.createElement('canvas');
+    offscreen.width = targetW;
+    offscreen.height = targetH;
+    const ctx = offscreen.getContext('2d');
+    if (!ctx) return;
+
+    if (hasFilter && 'filter' in ctx) {
+      ctx.filter = cs.filter;
+    }
+
+    const srcW = liveImg.naturalWidth;
+    const srcH = liveImg.naturalHeight;
+    if (isCover) {
+      const imgAspect = srcW / srcH;
+      const boxAspect = targetW / targetH;
+      let sx = 0;
+      let sy = 0;
+      let sw = srcW;
+      let sh = srcH;
+      const posParts = (cs.objectPosition || '50% 50%').trim().split(/\s+/);
+      const fx = parseObjectPositionFraction(posParts[0], 0.5);
+      const fy = parseObjectPositionFraction(posParts[1] ?? posParts[0], 0.5);
+
+      if (imgAspect > boxAspect) {
+        sw = srcH * boxAspect;
+        sx = (srcW - sw) * fx;
+      } else {
+        sh = srcW / boxAspect;
+        sy = (srcH - sh) * fy;
+      }
+      ctx.drawImage(liveImg, sx, sy, sw, sh, 0, 0, targetW, targetH);
+    } else {
+      ctx.drawImage(liveImg, 0, 0, targetW, targetH);
+    }
+
+    const baked = offscreen.toDataURL('image/png');
+    if (baked && baked.length > 100) {
+      clonedImg.src = baked;
+      clonedImg.removeAttribute('crossorigin');
+      clonedImg.style.objectFit = 'fill';
+      clonedImg.style.filter = 'none';
+    }
+  } catch {
+    // Tainted cross-origin image: fall back gracefully without breaking export
+  }
+};
+
+interface PrepareCloneOptions {
+  isolateInBody?: boolean;
+  lockHeight?: boolean;
+  backgroundColor?: string;
+  scale?: number;
+}
 
 const prepareCloneForHtml2Canvas = (
   liveRoot: HTMLElement,
   clonedDoc: Document,
-  clonedRoot: HTMLElement
+  clonedRoot: HTMLElement,
+  options: PrepareCloneOptions = {}
 ) => {
+  const { isolateInBody = false, lockHeight = false, backgroundColor = '#ffffff', scale = 2 } = options;
   const { toRgba, replaceUnsupportedColorFns } = createColorNormalizer();
+  const rootRect = liveRoot.getBoundingClientRect();
 
   // Pair live and cloned elements BEFORE stripping stylesheets
-  const liveNodes: HTMLElement[] = [liveRoot, ...Array.from(liveRoot.querySelectorAll<HTMLElement>('*'))];
-  const clonedNodes: HTMLElement[] = [clonedRoot, ...Array.from(clonedRoot.querySelectorAll<HTMLElement>('*'))];
+  const liveNodes: Element[] = [liveRoot, ...Array.from(liveRoot.querySelectorAll('*'))];
+  const clonedNodes: Element[] = [clonedRoot, ...Array.from(clonedRoot.querySelectorAll('*'))];
   const count = Math.min(liveNodes.length, clonedNodes.length);
 
   for (let i = 0; i < count; i++) {
     const liveEl = liveNodes[i];
-    const clonedEl = clonedNodes[i];
+    const clonedEl = clonedNodes[i] as HTMLElement | SVGElement;
     const cs = window.getComputedStyle(liveEl);
     const targetStyle = clonedEl.style as unknown as Record<string, string>;
+    const isSvg = liveEl instanceof SVGElement;
 
-    for (const prop of INLINED_STYLE_PROPS) {
-      let val = (cs as unknown as Record<string, string>)[prop];
-      if (!val) continue;
-      if (COLOR_STYLE_PROPS.has(prop)) {
-        val = toRgba(val);
-      } else if (COMPLEX_COLOR_STYLE_PROPS.has(prop)) {
-        val = replaceUnsupportedColorFns(val);
+    if (isSvg) {
+      const tag = liveEl.tagName.toLowerCase();
+      const props = tag === 'svg' ? [...SVG_ROOT_BOX_PROPS, ...SVG_STYLE_PROPS] : SVG_STYLE_PROPS;
+      for (const prop of props) {
+        let val = (cs as unknown as Record<string, string>)[prop];
+        if (!val) continue;
+        if (COLOR_STYLE_PROPS.has(prop)) {
+          val = toRgba(val);
+        }
+        targetStyle[prop] = val;
       }
-      targetStyle[prop] = val;
+    } else {
+      for (const prop of INLINED_STYLE_PROPS) {
+        let val = (cs as unknown as Record<string, string>)[prop];
+        if (!val) continue;
+        if (COLOR_STYLE_PROPS.has(prop)) {
+          val = toRgba(val);
+        } else if (COMPLEX_COLOR_STYLE_PROPS.has(prop)) {
+          val = replaceUnsupportedColorFns(val);
+        }
+        targetStyle[prop] = val;
+      }
+
+      if (liveEl instanceof HTMLImageElement && clonedEl instanceof HTMLImageElement) {
+        bakeImageForClone(liveEl, clonedEl, cs, scale);
+      }
     }
 
-    // Strip transforms/filters that can confuse html2canvas color/layer rendering
     clonedEl.style.transition = 'none';
     clonedEl.style.animation = 'none';
   }
@@ -213,6 +388,7 @@ const prepareCloneForHtml2Canvas = (
   for (let i = 0; i < count; i++) {
     const liveEl = liveNodes[i];
     const clonedEl = clonedNodes[i];
+    if (!(liveEl instanceof HTMLElement) || !(clonedEl instanceof HTMLElement)) continue;
     const cs = window.getComputedStyle(liveEl);
     if (cs.display !== 'grid' && cs.display !== 'inline-grid') continue;
 
@@ -246,34 +422,68 @@ const prepareCloneForHtml2Canvas = (
     }
   }
 
-  // Ensure root renders cleanly at top-left without offscreen clipping
+  // Keep `position: relative` (NEVER `static`) so `position: absolute; inset: 0` layers
+  // (background photos, dim overlays, gradients, maps) remain anchored inside clonedRoot.
   clonedRoot.style.visibility = 'visible';
   clonedRoot.style.opacity = '1';
-  clonedRoot.style.position = 'static';
-  clonedRoot.style.left = '0';
-  clonedRoot.style.top = '0';
+  clonedRoot.style.position = 'relative';
+  clonedRoot.style.left = 'auto';
+  clonedRoot.style.top = 'auto';
+  clonedRoot.style.right = 'auto';
+  clonedRoot.style.bottom = 'auto';
   clonedRoot.style.margin = '0';
-
-  // Ensure cloned ancestors don't hide or clip the root
-  let anc = clonedRoot.parentElement;
-  while (anc && anc !== clonedDoc.documentElement) {
-    anc.style.visibility = 'visible';
-    anc.style.opacity = '1';
-    anc.style.display = 'block';
-    anc.style.position = 'static';
-    anc.style.transform = 'none';
-    anc.style.backgroundColor = 'transparent';
-    anc = anc.parentElement;
+  clonedRoot.style.transform = 'none';
+  if (rootRect.width > 0) {
+    clonedRoot.style.width = `${rootRect.width}px`;
+  }
+  if (lockHeight && rootRect.height > 0) {
+    clonedRoot.style.height = `${rootRect.height}px`;
   }
 
-  // Remove Tailwind v4 stylesheets/links from the clone so html2canvas never parses oklch()/color-mix()/@layer
+  // Remove Tailwind v4 stylesheets/links from the clone so html2canvas never parses oklch()/color-mix()/@layer/in oklab
   clonedDoc.querySelectorAll('style, link[rel="stylesheet"]').forEach((node) => {
     node.parentNode?.removeChild(node);
   });
-  clonedDoc.documentElement.style.backgroundColor = '#ffffff';
-  clonedDoc.body.style.backgroundColor = '#ffffff';
+
+  if (isolateInBody) {
+    // Detach modal backdrops (fixed inset-0 bg-slate-950/90), hidden portals, and siblings
+    // so nothing can clip or paint black over the exported card.
+    while (clonedDoc.body.firstChild) {
+      clonedDoc.body.removeChild(clonedDoc.body.firstChild);
+    }
+    clonedDoc.body.appendChild(clonedRoot);
+  } else {
+    let anc = clonedRoot.parentElement;
+    while (anc && anc !== clonedDoc.documentElement) {
+      anc.style.visibility = 'visible';
+      anc.style.opacity = '1';
+      anc.style.display = 'block';
+      anc.style.position = 'static';
+      anc.style.transform = 'none';
+      anc.style.overflow = 'visible';
+      anc.style.backgroundColor = 'transparent';
+      anc.style.padding = '0';
+      anc.style.margin = '0';
+      anc = anc.parentElement;
+    }
+  }
+
+  clonedDoc.documentElement.style.backgroundColor = backgroundColor;
+  clonedDoc.documentElement.style.margin = '0';
+  clonedDoc.documentElement.style.padding = '0';
+  clonedDoc.body.style.backgroundColor = backgroundColor;
   clonedDoc.body.style.margin = '0';
   clonedDoc.body.style.padding = '0';
+};
+
+const clampExportScale = (width: number, height: number, requestedScale: number): number => {
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const maxPixels = 12_000_000;
+  const maxSide = 4096;
+  const byArea = Math.sqrt(maxPixels / (safeW * safeH));
+  const bySide = Math.min(maxSide / safeW, maxSide / safeH);
+  return Math.max(1, Math.min(requestedScale, byArea, bySide));
 };
 
 /**
@@ -312,9 +522,24 @@ export const exportElementAsImage = async (
   const ext = format === 'png' ? 'png' : 'jpg';
   const resolvedOpaqueBg = backgroundColor || '#090d16';
 
-  const triggerDownload = (dataUrl: string) => {
+  const triggerDownload = (dataUrl: string, blob?: Blob) => {
     const link = document.createElement('a');
     link.download = `${cleanFilename}.${ext}`;
+    if (blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const objectUrl = URL.createObjectURL(blob);
+      link.href = objectUrl;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      setTimeout(() => {
+        try {
+          URL.revokeObjectURL(objectUrl);
+        } catch {
+          // Ignore revoke errors
+        }
+      }, 10000);
+      return;
+    }
     link.href = dataUrl;
     document.body.appendChild(link);
     link.click();
@@ -383,6 +608,11 @@ export const exportElementAsImage = async (
   }
 
   try {
+    const cardRect = element.getBoundingClientRect();
+    const captureW = Math.max(1, Math.ceil(cardRect.width || element.offsetWidth || 300));
+    const captureH = Math.max(1, Math.ceil(cardRect.height || element.offsetHeight || 300));
+    const effectiveScale = clampExportScale(captureW, captureH, scale);
+
     const liveWebglCanvases = Array.from(
       element.querySelectorAll('canvas[data-maplibre-canvas="true"]')
     ) as HTMLCanvasElement[];
@@ -394,28 +624,38 @@ export const exportElementAsImage = async (
       }
     });
 
-    // 1. Tenta html2canvas com estilos computados inline + remoção de oklch()
+    // 1. Tenta html2canvas com estilos computados inline + remoção de oklch()/in oklab + isolamento do card
     try {
       const canvas = await html2canvas(element, {
-        scale,
+        scale: effectiveScale,
         useCORS: true,
         allowTaint: false, // DO NOT allow taint, prevents security error during canvas export
         backgroundColor: transparent ? null : resolvedOpaqueBg,
         logging: false,
+        width: captureW,
+        height: captureH,
+        x: 0,
+        y: 0,
+        scrollX: 0,
+        scrollY: 0,
+        windowWidth: Math.max(captureW, 320),
+        windowHeight: Math.max(captureH, 320),
         onclone: (clonedDoc) => {
           const clonedRoot = clonedDoc.getElementById(elementId);
-          if (clonedRoot) {
-            prepareCloneForHtml2Canvas(element!, clonedDoc, clonedRoot);
-            clonedDoc.documentElement.style.backgroundColor = transparent ? 'transparent' : resolvedOpaqueBg;
-            clonedDoc.body.style.backgroundColor = transparent ? 'transparent' : resolvedOpaqueBg;
-            if (!transparent) {
-              clonedRoot.style.borderRadius = '0px';
-              clonedRoot.style.boxShadow = 'none';
-            }
+          if (!clonedRoot) return;
+          prepareCloneForHtml2Canvas(element!, clonedDoc, clonedRoot, {
+            isolateInBody: true,
+            lockHeight: true,
+            backgroundColor: transparent ? 'transparent' : resolvedOpaqueBg,
+            scale: effectiveScale,
+          });
+          if (!transparent) {
+            clonedRoot.style.borderRadius = '0px';
+            clonedRoot.style.boxShadow = 'none';
           }
           if (!webglSnapshots.length) return;
           const clonedCanvases = Array.from(
-            clonedDoc.querySelectorAll('canvas[data-maplibre-canvas="true"]')
+            clonedRoot.querySelectorAll('canvas[data-maplibre-canvas="true"]')
           ) as HTMLCanvasElement[];
           clonedCanvases.forEach((clonedCanvas, idx) => {
             const snap = webglSnapshots[idx];
@@ -423,6 +663,7 @@ export const exportElementAsImage = async (
             const img = clonedDoc.createElement('img');
             img.src = snap;
             img.alt = 'Mapa 3D';
+            img.style.cssText = clonedCanvas.style.cssText;
             img.style.width = clonedCanvas.style.width || '100%';
             img.style.height = clonedCanvas.style.height || '100%';
             img.style.display = 'block';
@@ -432,11 +673,46 @@ export const exportElementAsImage = async (
         },
       });
 
-      const dataUrl = canvas.toDataURL(mimeType, 0.98);
-      if (dataUrl && dataUrl.length > 500) {
-        triggerDownload(dataUrl);
-        const blob = dataURLToBlob(dataUrl);
-        return { success: true, dataUrl, blob };
+      const isUniformCanvas = (() => {
+        try {
+          const cw = canvas.width;
+          const ch = canvas.height;
+          const cctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!cctx || cw < 10 || ch < 10) return false;
+          const first = cctx.getImageData(Math.floor(cw * 0.1), Math.floor(ch * 0.1), 1, 1).data;
+          for (let gy = 1; gy <= 8; gy++) {
+            for (let gx = 1; gx <= 8; gx++) {
+              const px = cctx.getImageData(
+                Math.floor((cw * gx) / 9),
+                Math.floor((ch * gy) / 9),
+                1,
+                1
+              ).data;
+              if (
+                Math.abs(px[0] - first[0]) > 2 ||
+                Math.abs(px[1] - first[1]) > 2 ||
+                Math.abs(px[2] - first[2]) > 2 ||
+                Math.abs(px[3] - first[3]) > 2
+              ) {
+                return false;
+              }
+            }
+          }
+          return true;
+        } catch {
+          return false;
+        }
+      })();
+
+      if (!isUniformCanvas) {
+        const dataUrl = canvas.toDataURL(mimeType, 0.98);
+        if (dataUrl && dataUrl.length > 500) {
+          const blob = dataURLToBlob(dataUrl);
+          triggerDownload(dataUrl, blob);
+          return { success: true, dataUrl, blob };
+        }
+      } else {
+        console.warn("html2canvas retornou canvas uniforme/vazio, tentando fallback...");
       }
     } catch (h2cError) {
       console.warn("html2canvas falhou, tentando toPng/toJpeg...", h2cError);
@@ -444,12 +720,21 @@ export const exportElementAsImage = async (
 
     // 2. Fallback html-to-image
     const dataUrl = format === 'png'
-      ? await toPng(element, { pixelRatio: scale, backgroundColor: transparent ? 'transparent' : resolvedOpaqueBg, skipFonts: true })
-      : await toJpeg(element, { quality: 0.98, pixelRatio: scale, backgroundColor: resolvedOpaqueBg, skipFonts: true });
+      ? await toPng(element, {
+          pixelRatio: effectiveScale,
+          backgroundColor: transparent ? 'transparent' : resolvedOpaqueBg,
+          skipFonts: true,
+        })
+      : await toJpeg(element, {
+          quality: 0.98,
+          pixelRatio: effectiveScale,
+          backgroundColor: resolvedOpaqueBg,
+          skipFonts: true,
+        });
 
     if (dataUrl && dataUrl.length > 500) {
-      triggerDownload(dataUrl);
       const blob = dataURLToBlob(dataUrl);
+      triggerDownload(dataUrl, blob);
       return { success: true, dataUrl, blob };
     }
 
@@ -577,9 +862,9 @@ export const exportToImage = async (elementId: string, filename: string): Promis
       element.style.width = `${targetWidth}px`;
     }
     const targetHeight = Math.ceil(element.scrollHeight || element.getBoundingClientRect().height || 1000);
-    const effectiveScale = targetHeight > 4500 ? 1.5 : 2;
+    const effectiveScale = clampExportScale(targetWidth, targetHeight, targetHeight > 4500 ? 1.5 : 2);
 
-    // Método 1: html2canvas com estilos computados inline + remoção de oklch() + grid pixel-exact
+    // Método 1: html2canvas com estilos computados inline + remoção de oklch()/in oklab + grid pixel-exact
     try {
       const canvas = await html2canvas(element, {
         scale: effectiveScale,
@@ -589,16 +874,21 @@ export const exportToImage = async (elementId: string, filename: string): Promis
         logging: false,
         windowWidth: targetWidth,
         width: targetWidth,
+        x: 0,
+        y: 0,
         scrollX: 0,
         scrollY: 0,
         onclone: (clonedDoc) => {
           const clonedRoot = clonedDoc.getElementById(elementId);
           if (clonedRoot) {
-            prepareCloneForHtml2Canvas(element!, clonedDoc, clonedRoot);
+            prepareCloneForHtml2Canvas(element!, clonedDoc, clonedRoot, {
+              isolateInBody: true,
+              lockHeight: false,
+              backgroundColor: '#ffffff',
+              scale: effectiveScale,
+            });
             clonedDoc.documentElement.style.overflow = 'visible';
             clonedDoc.body.style.overflow = 'visible';
-            clonedDoc.documentElement.style.backgroundColor = '#ffffff';
-            clonedDoc.body.style.backgroundColor = '#ffffff';
             clonedRoot.style.width = `${targetWidth}px`;
           }
         },
@@ -616,7 +906,7 @@ export const exportToImage = async (elementId: string, filename: string): Promis
     // Método 2 (Fallback): html-to-image toJpeg com skipFonts para evitar erros de CORS de fontes externas
     const dataUrlFallback = await toJpeg(element, {
       quality: 0.95,
-      pixelRatio: 2,
+      pixelRatio: effectiveScale,
       backgroundColor: '#ffffff',
       cacheBust: false,
       skipFonts: true, // Evita requisições CORS em fontes externas que causam erro na geração

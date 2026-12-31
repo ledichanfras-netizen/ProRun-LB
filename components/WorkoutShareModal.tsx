@@ -39,6 +39,7 @@ import {projectShareMapPoint} from '../utils/socialCardUtils';
 import { applyMapGesture, MapGesture } from '../utils/mapGestures';
 import { RouteData } from '../utils/gpsUtils';
 import { exportElementAsImage } from '../utils/exporter';
+import { exportMapCardDirect } from '../utils/mapCardExport';
 import { MapLibreShareMap } from './MapLibreShareMap';
 import { isWebGLSupported } from '../utils/maplibreStyles';
 import { 
@@ -938,12 +939,46 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
         ? `ProRun_${cleanTitle}_${strengthDurationMin}min`
         : `ProRun_${cleanTitle}_${data.distanceKm}km`;
 
-      const result = await exportElementAsImage(cardElementId, filename, {
-        format: 'png',
-        transparent: isTransparent,
-        scale: 3, // Ultra High Definition 3x for crisp social media rendering
-        backgroundColor: isTransparent ? undefined : exportBgColor,
-      });
+      const result = cardLayout === 'map' && !isStrength
+        ? await exportMapCardDirect({
+            elementId: cardElementId,
+            filename,
+            aspectRatio,
+            scale: 3,
+            title: customTitle,
+            athleteName: data.athleteName,
+            distanceKm: data.distanceKm,
+            avgPace: data.avgPace,
+            durationSeconds: data.durationSeconds,
+            avgHeartRate: data.avgHeartRate,
+            showHeartRate,
+            elevationGainMeters: data.elevationGainMeters,
+            showElevation,
+            weatherLabel,
+            showWeather,
+            showLogo,
+            logoStyle,
+            logoUrl: logoStyle === 'original' ? '/logo.png?v=11' : processedLogoUrl,
+            showIntervalMetrics,
+            intervalReport,
+            intervalIncludeRecovery,
+            triggerDownload: true,
+          }).then(async (direct) =>
+            direct.success
+              ? direct
+              : exportElementAsImage(cardElementId, filename, {
+                  format: 'png',
+                  transparent: isTransparent,
+                  scale: 3,
+                  backgroundColor: isTransparent ? undefined : exportBgColor,
+                })
+          )
+        : await exportElementAsImage(cardElementId, filename, {
+            format: 'png',
+            transparent: isTransparent,
+            scale: 3, // Ultra High Definition 3x for crisp social media rendering
+            backgroundColor: isTransparent ? undefined : exportBgColor,
+          });
 
       if (!result.success) {
         throw new Error('Falha na renderização da imagem');
@@ -991,12 +1026,46 @@ export const WorkoutShareModal: React.FC<WorkoutShareModalProps> = ({ data, onCl
         ? `ProRun_${cleanTitle}_${strengthDurationMin}min`
         : `ProRun_${cleanTitle}_${data.distanceKm}km`;
 
-      const result = await exportElementAsImage(cardElementId, filename, {
-        format: 'png',
-        transparent: isTransparent,
-        scale: 2,
-        backgroundColor: isTransparent ? undefined : exportBgColor,
-      });
+      const result = cardLayout === 'map' && !isStrength
+        ? await exportMapCardDirect({
+            elementId: cardElementId,
+            filename,
+            aspectRatio,
+            scale: 2,
+            title: customTitle,
+            athleteName: data.athleteName,
+            distanceKm: data.distanceKm,
+            avgPace: data.avgPace,
+            durationSeconds: data.durationSeconds,
+            avgHeartRate: data.avgHeartRate,
+            showHeartRate,
+            elevationGainMeters: data.elevationGainMeters,
+            showElevation,
+            weatherLabel,
+            showWeather,
+            showLogo,
+            logoStyle,
+            logoUrl: logoStyle === 'original' ? '/logo.png?v=11' : processedLogoUrl,
+            showIntervalMetrics,
+            intervalReport,
+            intervalIncludeRecovery,
+            triggerDownload: !navigator.share,
+          }).then(async (direct) =>
+            direct.success
+              ? direct
+              : exportElementAsImage(cardElementId, filename, {
+                  format: 'png',
+                  transparent: isTransparent,
+                  scale: 2,
+                  backgroundColor: isTransparent ? undefined : exportBgColor,
+                })
+          )
+        : await exportElementAsImage(cardElementId, filename, {
+            format: 'png',
+            transparent: isTransparent,
+            scale: 2,
+            backgroundColor: isTransparent ? undefined : exportBgColor,
+          });
 
       if (!result.success || !result.blob) {
         throw new Error('Falha ao gerar blob de imagem para compartilhamento');

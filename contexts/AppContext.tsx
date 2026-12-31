@@ -19,6 +19,7 @@ import { swapWorkoutsInPlan } from '../utils/planSchedule';
 import { acceptPrescriptionReview, isPrescriptionReviewAccepted } from '../utils/prescriptionReviewAcceptance';
 import { buildAuthoritativeCoachFeedbackUpdate, buildAuthoritativeFreeRunDeletion, buildAuthoritativeFreeRunPlan, buildAuthoritativeWorkoutPlanUpdate, buildAuthoritativeWorkoutUnlinkExecution } from '../utils/planWorkoutSave';
 import { performAthleteDeletion } from '../utils/athleteDelete';
+import { rescheduleWorkoutAsAthlete } from '../utils/athleteReschedule';
 import { mergeAuthoritativeAthleteUpdate, type AthleteUpdateOptions } from '../utils/athleteArchive';
 import {
   compactAthletePlansForCache,
@@ -1036,6 +1037,25 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   ): Promise<AthletePlan> => {
     const currentPlan = athletePlans[athleteId];
     if (!currentPlan || !currentPlan.weeks) throw new Error("Plano inexistente.");
+
+    if (userRole === 'athlete') {
+      const { data: sessionData } = await safeGetSession();
+      if (!sessionData.session) {
+        throw new Error('Sua sessão expirou. Entre novamente para reagendar seu treino.');
+      }
+
+      const updatedPlan = await rescheduleWorkoutAsAthlete({
+        rpc: (fn, args) => supabase.rpc(fn, args),
+        fromWeekIndex,
+        fromDayIndex,
+        toWeekIndex,
+        toDayIndex,
+        newDateStr,
+      });
+
+      setAthletePlans(prev => ({ ...prev, [athleteId]: updatedPlan }));
+      return updatedPlan;
+    }
 
     const wasAccepted = isPrescriptionReviewAccepted(currentPlan, athleteId);
     let newPlan = swapWorkoutsInPlan(

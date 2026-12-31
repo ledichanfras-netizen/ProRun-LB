@@ -12,6 +12,7 @@ import { findWorkoutSlotForDate, resolveWeekCalendarStart, resolveWorkoutDate } 
 import {MenstrualReadinessFields,MenstrualReadinessSummary} from '../components/MenstrualReadiness';
 import {normalizeMenstrualReadiness,type MenstrualReadiness,type MenstrualPhase} from '../utils/menstrualReadiness';
 import { computeConsistencyGoals } from '../utils/athleteInsights';
+import { AthleteRescheduleError, ATHLETE_RESCHEDULE_RPC_SQL } from '../utils/athleteReschedule';
 import { ReadinessPainSelector } from '../components/ReadinessPainSelector';
 import {
   formatPainSummary,
@@ -313,6 +314,9 @@ const AthletePortal: React.FC = () => {
   const [athleteRescheduleWeek, setAthleteRescheduleWeek] = useState<number>(0);
   const [athleteRescheduleDay, setAthleteRescheduleDay] = useState<number>(0);
   const [isReschedulingSaving, setIsReschedulingSaving] = useState(false);
+  const [athleteRescheduleError, setAthleteRescheduleError] = useState<string>('');
+  const [athleteRescheduleNeedsSetup, setAthleteRescheduleNeedsSetup] = useState(false);
+  const [athleteRescheduleSqlCopied, setAthleteRescheduleSqlCopied] = useState(false);
   
   // Scientific Daily Readiness States
   const [sleepValue, setSleepValue] = useState<number>(4);
@@ -1163,6 +1167,31 @@ const AthletePortal: React.FC = () => {
     setAthleteRescheduleDay(dIdx);
     const resolved = resolveWorkoutDate(athletePlan, wIdx, dIdx);
     setAthleteRescheduleDate(resolved || workout?.date || getTodayDateString());
+    setAthleteRescheduleError('');
+    setAthleteRescheduleNeedsSetup(false);
+    setAthleteRescheduleSqlCopied(false);
+  };
+
+  const handleCopyAthleteRescheduleSql = async () => {
+    try {
+      await navigator.clipboard.writeText(ATHLETE_RESCHEDULE_RPC_SQL);
+      setAthleteRescheduleSqlCopied(true);
+      setTimeout(() => setAthleteRescheduleSqlCopied(false), 3000);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = ATHLETE_RESCHEDULE_RPC_SQL;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+        setAthleteRescheduleSqlCopied(true);
+        setTimeout(() => setAthleteRescheduleSqlCopied(false), 3000);
+      } finally {
+        document.body.removeChild(textarea);
+      }
+    }
   };
 
   const handleAthleteDateChange = (newDateStr: string) => {
@@ -1181,6 +1210,8 @@ const AthletePortal: React.FC = () => {
   const handleConfirmAthleteReschedule = async () => {
     if (!athleteRescheduling || !activeAthlete || !athletePlan) return;
     setIsReschedulingSaving(true);
+    setAthleteRescheduleError('');
+    setAthleteRescheduleNeedsSetup(false);
     try {
       await rescheduleWorkout(
         activeAthlete.id,
@@ -1200,7 +1231,8 @@ const AthletePortal: React.FC = () => {
       setAthleteRescheduling(null);
       setSelectedWorkout(null);
     } catch (err: any) {
-      alert("Erro ao reagendar treino: " + (err?.message || "Tente novamente"));
+      setAthleteRescheduleNeedsSetup(err instanceof AthleteRescheduleError && err.needsSetup);
+      setAthleteRescheduleError(err?.message || 'Não foi possível reagendar o treino. Tente novamente.');
     } finally {
       setIsReschedulingSaving(false);
     }
@@ -6480,6 +6512,28 @@ const AthletePortal: React.FC = () => {
                   Se você vai fazer o treino de <strong>{diasSemanaFull[athleteRescheduling.dayIndex]}</strong> na <strong>{diasSemanaFull[athleteRescheduleDay]}</strong>, os dois dias trocarão de lugar automaticamente para que sua planilha continue sincronizada e o treinador veja seu progresso correto.
                 </p>
               </div>
+
+              {athleteRescheduleError && (
+                <div
+                  role="alert"
+                  className={`p-3.5 rounded-2xl border text-xs space-y-2 ${
+                    isLight
+                      ? 'bg-rose-50 border-rose-200 text-rose-800'
+                      : 'bg-rose-500/10 border-rose-500/30 text-rose-200'
+                  }`}
+                >
+                  <p className="font-bold">{athleteRescheduleError}</p>
+                  {athleteRescheduleNeedsSetup && userRole === 'coach' && (
+                    <button
+                      type="button"
+                      onClick={handleCopyAthleteRescheduleSql}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-[11px] cursor-pointer"
+                    >
+                      {athleteRescheduleSqlCopied ? 'SQL copiado!' : 'Copiar SQL de ativação (Supabase)'}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Rodapé com Ações */}
